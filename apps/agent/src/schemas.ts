@@ -17,6 +17,7 @@ export const findingSchema = z.object({
   fingerprint: z.string().optional().default(""),
   cwe: z.string().nullable().optional(),
   cve: z.string().nullable().optional(),
+  remediation: z.string().nullable().optional(),
 });
 
 export const jobRequestSchema = z.object({

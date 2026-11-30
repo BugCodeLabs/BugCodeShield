@@ -1,11 +1,22 @@
 import type { Redis } from "ioredis";
 import type { AgentConfig } from "../config.js";
 import { createLLM } from "../llm.js";
-import { runTool, type ToolContext } from "../tools/index.js";
+import { suggestFromWorkspace } from "../code-suggestion.js";
 import type { JobRequest } from "../schemas.js";
 import { runLoop } from "./loop.js";
+import type { ToolContext } from "../tools/index.js";
 
 export async function runExplain(cfg: AgentConfig, redis: Redis, req: JobRequest) {
+  const located = suggestFromWorkspace(req.workspace, req.finding);
+  if (located?.suggested) {
+    return result(located, explanationFor(req, located), cfg.ollamaModel || req.model, "locator");
+  }
+
+  const original = located?.original || String(req.finding.snippet || "").trim();
+  const filePath = located?.file_path || req.finding.file_path || "";
+  const startLine = located?.start_line || req.finding.start_line || 0;
+  const endLine = located?.end_line || req.finding.end_line || startLine;
+
   const llm = await createLLM(cfg, req.ollama_base_url, req.model, req.temperature);
   const ctx: ToolContext = {
     cfg,
@@ -14,41 +25,69 @@ export async function runExplain(cfg: AgentConfig, redis: Redis, req: JobRequest
     finding: req.finding,
     readOnly: true,
   };
-  if (req.finding.file_path) {
-    await runTool("read_file", ctx, {
-      path: req.finding.file_path,
-      start_line: Math.max(1, (req.finding.start_line || 1) - 20),
-      end_line: (req.finding.end_line || req.finding.start_line || 1) + 40,
-    });
-  }
   const final = await runLoop({
     jobId: req.job_id,
     stateName: "ANALYZING",
     redis,
     llm,
     ctx,
-    maxSteps: Math.min(req.max_steps, 6),
+    maxSteps: Math.min(req.max_steps, 4),
     system:
-      "You are a BugCode Shield assistant. Use read-only tools only to inspect the repo copy. Never modify files. Never provide exploit payloads. Never mention tools, sandbox, retries, or verification. Reply with JSON only.",
-    goal: `Suggest a concrete fix for this scanner finding. Inspect go.mod, package.json, lockfiles, or the reported source file as needed.
-
-Finding:
+      "You suggest a code edit like an IDE. Return JSON only. Never mention tools. Never write exploit payloads. Replace only the given lines.",
+    goal: `Finding:
 ${JSON.stringify(req.finding, null, 2)}
 
-Native tool calling supported: ${llm.nativeTools ? "yes" : "no (use JSON actions)"}.`,
-    doneHint: `When you have enough context, finish with JSON only:
-{"done":true,"explanation":"1-3 sentences on what this finding means here","suggested_fix":"The exact change a developer should make. Name files. Include a code snippet or a version bump such as go get golang.org/x/net@latest. Do not mention tools."}`,
+File: ${filePath || "(unknown)"}
+Lines ${startLine || "?"}-${endLine || "?"}:
+${original || "(read the file if needed)"}
+
+Return a replacement for those exact lines.`,
+    doneHint: `Finish with:
+{"done":true,"explanation":"one sentence","suggested":"the replacement code only, same indentation"}`,
   });
-  const suggested = String(final.suggested_fix || final.remediation_strategy || final.remediation || "");
+  const suggested = String(final.suggested || final.suggested_fix || "").trim();
+  return result(
+    {
+      file_path: filePath,
+      start_line: Number(startLine || 0),
+      end_line: Number(endLine || startLine || 0),
+      original,
+      suggested,
+    },
+    String(final.explanation || "").trim(),
+    llm.model,
+    "ollama",
+  );
+}
+
+function explanationFor(req: JobRequest, hit: { file_path: string; start_line: number }): string {
+  const cve = req.finding.cve || req.finding.rule_id;
+  const rem = req.finding.remediation;
+  if (rem) {
+    return `${cve}: ${rem}. Change ${hit.file_path}:${hit.start_line}.`;
+  }
+  return `Apply this replacement at ${hit.file_path}:${hit.start_line}.`;
+}
+
+function result(
+  hit: { file_path: string; start_line: number; end_line: number; original: string; suggested: string },
+  explanation: string,
+  model: string,
+  source: string,
+) {
+  const suggestedFix = hit.suggested
+    ? `${hit.file_path}:${hit.start_line}\n${hit.original}\n${hit.suggested}`
+    : "";
   return {
-    source: "ollama",
-    model: llm.model,
-    native_tools: llm.nativeTools,
-    explanation: String(final.explanation || final.root_cause || "No explanation produced."),
-    suggested_fix: suggested,
-    remediation_strategy: suggested,
-    root_cause: String(final.root_cause || ""),
-    impact: String(final.impact || ""),
-    false_positive: String(final.false_positive || ""),
+    source,
+    model,
+    explanation,
+    suggested_fix: suggestedFix,
+    file_path: hit.file_path,
+    start_line: hit.start_line,
+    end_line: hit.end_line,
+    original: hit.original,
+    suggested: hit.suggested,
+    remediation_strategy: suggestedFix,
   };
 }

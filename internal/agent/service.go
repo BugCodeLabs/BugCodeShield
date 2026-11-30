@@ -204,6 +204,7 @@ func (s *Service) payload(jobID, workspace, hostWS string, f finding.Finding, sc
 			"fingerprint": f.Fingerprint,
 			"cwe":         f.CWE,
 			"cve":         f.CVE,
+			"remediation": f.Remediation,
 		},
 	}, nil
 }

@@ -54,14 +54,16 @@ func (s *Service) Explain(w http.ResponseWriter, r *http.Request) {
 	httputil.JSON(w, http.StatusOK, map[string]any{
 		"finding_id":           f.ID,
 		"job_id":               job.ID,
-		"source":               "ollama",
-		"disclaimer":           "This is a suggestion from a local model. BugCode Shield does not change your files.",
+		"source":               result["source"],
+		"disclaimer":           "This is a suggested edit. BugCode Shield does not change your files.",
 		"explanation":          result["explanation"],
 		"suggested_fix":        suggested,
+		"file_path":            result["file_path"],
+		"start_line":           result["start_line"],
+		"end_line":             result["end_line"],
+		"original":             result["original"],
+		"suggested":            result["suggested"],
 		"remediation_strategy": suggested,
-		"root_cause":           result["root_cause"],
-		"impact":               result["impact"],
-		"false_positive":       result["false_positive"],
 		"model":                result["model"],
 	})
 }
