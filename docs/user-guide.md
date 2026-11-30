@@ -119,7 +119,7 @@ First time: scan `testdata/vulnerable-sample` in this repo so you know the dashb
 
 Export with **JSON** or **SARIF**.
 
-**Suggest a solution** uses local Mistral (Ollama). It inspects a copy of the source and returns a fix you can copy. It never writes the original.
+**Suggest a solution** uses local Mistral (Ollama). It inspects a copy of the source and returns a fix you can copy. If the edit is wrong, use **Chat to revalidate** on that issue and paste a better line. It never writes the original.
 
 ## 7. Settings (optional)
 

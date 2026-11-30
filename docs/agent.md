@@ -15,7 +15,9 @@ The original repository is copied into `data/agent/<jobId>/workspace`. Tools nev
 
 ## Workflow
 
-**Suggest a solution** (`POST /api/v1/findings/{id}/explain`) is a read-only pass. It inspects a copy of the reported file or dependency manifest and returns a short explanation plus a concrete suggested fix (file names, code snippet, or version bump). It does not apply a patch, run tests, or rescan.
+**Suggest a solution** (`POST /api/v1/findings/{id}/explain`) is a read-only pass. It inspects a copy of the reported file or dependency manifest and returns a short explanation plus a concrete suggested fix.
+
+**Chat to revalidate** (`POST /api/v1/findings/{id}/chat`) continues on the same issue with the same local model. You can say the edit is wrong and paste a correct line; the suggestion is revised. It still does not change your files.
 
 ## Ollama
 

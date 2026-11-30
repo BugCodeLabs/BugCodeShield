@@ -2,7 +2,7 @@ export type AgentAction =
   | { kind: "tool"; tool: string; input: Record<string, unknown> }
   | { kind: "done"; payload: Record<string, unknown> };
 
-function extractJSON(raw: string): unknown {
+export function extractJSON(raw: string): unknown {
   const text = String(raw || "").trim();
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fence ? fence[1].trim() : text;

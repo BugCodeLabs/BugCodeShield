@@ -36,7 +36,7 @@ export async function pingOllama(baseUrl: string, model: string): Promise<{ ok: 
   }
 }
 
-export async function createLLM(cfg: AgentConfig, baseUrl: string, model: string, temperature: number): Promise<LLMClient> {
+export async function createCompleter(cfg: AgentConfig, baseUrl: string, model: string, temperature: number): Promise<LLMClient> {
   const url = (baseUrl || cfg.ollamaBaseUrl).replace(/\/$/, "");
   const id = model || cfg.ollamaModel;
   const health = await pingOllama(url, id);
@@ -48,16 +48,9 @@ export async function createLLM(cfg: AgentConfig, baseUrl: string, model: string
     model: id,
     temperature,
   });
-  let nativeTools = false;
-  try {
-    const probed = await chat.bindTools([pingTool]).invoke("Call ping if you support tools. Otherwise reply with the word no.");
-    nativeTools = Boolean(probed.tool_calls && probed.tool_calls.length > 0);
-  } catch {
-    nativeTools = false;
-  }
   return {
     model: id,
-    nativeTools,
+    nativeTools: false,
     complete: async (system, user) => {
       const result = await chat.invoke([
         { role: "system", content: system },
@@ -73,4 +66,23 @@ export async function createLLM(cfg: AgentConfig, baseUrl: string, model: string
       return String(content ?? "");
     },
   };
+}
+
+export async function createLLM(cfg: AgentConfig, baseUrl: string, model: string, temperature: number): Promise<LLMClient> {
+  const client = await createCompleter(cfg, baseUrl, model, temperature);
+  const url = (baseUrl || cfg.ollamaBaseUrl).replace(/\/$/, "");
+  const id = model || cfg.ollamaModel;
+  const chat = new ChatOllama({
+    baseUrl: url,
+    model: id,
+    temperature,
+  });
+  let nativeTools = false;
+  try {
+    const probed = await chat.bindTools([pingTool]).invoke("Call ping if you support tools. Otherwise reply with the word no.");
+    nativeTools = Boolean(probed.tool_calls && probed.tool_calls.length > 0);
+  } catch {
+    nativeTools = false;
+  }
+  return { ...client, nativeTools };
 }

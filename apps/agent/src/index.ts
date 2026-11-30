@@ -2,8 +2,9 @@ import { createServer } from "node:http";
 import { loadConfig } from "./config.js";
 import { connectRedis, publishEvent } from "./events.js";
 import { pingOllama } from "./llm.js";
-import { jobRequestSchema } from "./schemas.js";
+import { chatRequestSchema, jobRequestSchema } from "./schemas.js";
 import { runExplain } from "./graphs/explain.js";
+import { runChat } from "./graphs/chat.js";
 import { cancelQueued, enqueueRemediate, startJobs } from "./jobs.js";
 
 const cfg = loadConfig();
@@ -45,6 +46,12 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/explain") {
       const reqBody = jobRequestSchema.parse(JSON.parse(await readBody(req)));
       const result = await runExplain(cfg, redis, reqBody);
+      send(res, 200, result);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/chat") {
+      const reqBody = chatRequestSchema.parse(JSON.parse(await readBody(req)));
+      const result = await runChat(cfg, reqBody);
       send(res, 200, result);
       return;
     }

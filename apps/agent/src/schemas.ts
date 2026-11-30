@@ -33,6 +33,24 @@ export const jobRequestSchema = z.object({
   temperature: z.number().min(0).max(1).default(0),
 });
 
+export const chatMessageSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().min(1).max(8000),
+});
+
+export const chatRequestSchema = jobRequestSchema.extend({
+  message: z.string().min(1).max(8000),
+  history: z.array(chatMessageSchema).max(20).default([]),
+  suggestion: z
+    .object({
+      file_path: z.string().optional().default(""),
+      start_line: z.number().int().optional().default(0),
+      original: z.string().optional().default(""),
+      suggested: z.string().optional().default(""),
+    })
+    .optional(),
+});
+
 export const listFilesInput = z.object({
   path: z.string().default("."),
   max_entries: z.number().int().min(1).max(500).default(200),
@@ -74,3 +92,4 @@ export const runScannerInput = z.object({
 
 export type Finding = z.infer<typeof findingSchema>;
 export type JobRequest = z.infer<typeof jobRequestSchema>;
+export type ChatRequest = z.infer<typeof chatRequestSchema>;

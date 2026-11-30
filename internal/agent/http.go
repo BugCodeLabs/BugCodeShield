@@ -68,6 +68,119 @@ func (s *Service) Explain(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatRequest struct {
+	JobID      string        `json:"job_id"`
+	Message    string        `json:"message"`
+	History    []chatMessage `json:"history"`
+	Suggestion struct {
+		FilePath  string `json:"file_path"`
+		StartLine int    `json:"start_line"`
+		Original  string `json:"original"`
+		Suggested string `json:"suggested"`
+	} `json:"suggestion"`
+}
+
+func (s *Service) Chat(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserID(r.Context())
+	findingID := chi.URLParam(r, "findingID")
+	var req chatRequest
+	if err := httputil.Decode(r, &req); err != nil {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Invalid JSON body")
+		return
+	}
+	req.Message = strings.TrimSpace(req.Message)
+	if req.Message == "" {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Write a message to correct or revalidate the suggestion")
+		return
+	}
+	f, err := s.findings.Get(r.Context(), userID, findingID)
+	if err != nil {
+		httputil.WriteAppError(w, err)
+		return
+	}
+	if err := s.requireOllama(r.Context()); err != nil {
+		httputil.Error(w, http.StatusServiceUnavailable, "ai_disabled", explainUnavailable(err))
+		return
+	}
+	jobID := strings.TrimSpace(req.JobID)
+	workspace := ""
+	hostWS := ""
+	if jobID != "" {
+		job, loadErr := s.loadJob(r.Context(), userID, jobID)
+		if loadErr != nil {
+			writeJobErr(w, loadErr)
+			return
+		}
+		if job.FindingID != f.ID {
+			httputil.Error(w, http.StatusBadRequest, "validation", "This chat does not belong to the selected issue")
+			return
+		}
+		_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(workspace_path,''), COALESCE(host_workspace,'') FROM agent_jobs WHERE id=$1`, jobID).Scan(&workspace, &hostWS)
+	}
+	if workspace == "" {
+		job, mat, createErr := s.createJob(r.Context(), userID, "explain", f)
+		if createErr != nil {
+			slog.Error("agent chat workspace", "error", createErr, "finding_id", findingID)
+			httputil.Error(w, http.StatusInternalServerError, "internal", "Could not prepare an isolated workspace for Ask AI")
+			return
+		}
+		jobID = job.ID
+		workspace = joinWorkspace(s.workspace, job.ID)
+		hostWS = mat.HostWorkspace
+	}
+	payload, err := s.payload(jobID, workspace, hostWS, f, []string{}, userID)
+	if err != nil {
+		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
+		return
+	}
+	history := make([]map[string]string, 0, len(req.History))
+	for _, item := range req.History {
+		role := strings.ToLower(strings.TrimSpace(item.Role))
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		content := strings.TrimSpace(item.Content)
+		if content == "" {
+			continue
+		}
+		history = append(history, map[string]string{"role": role, "content": content})
+	}
+	payload["message"] = req.Message
+	payload["history"] = history
+	payload["suggestion"] = map[string]any{
+		"file_path":  req.Suggestion.FilePath,
+		"start_line": req.Suggestion.StartLine,
+		"original":   req.Suggestion.Original,
+		"suggested":  req.Suggestion.Suggested,
+	}
+	result, err := s.client.Chat(r.Context(), payload)
+	if err != nil {
+		httputil.Error(w, http.StatusBadGateway, "ai_error", err.Error())
+		return
+	}
+	raw, _ := json.Marshal(result)
+	_, _ = s.pool.Exec(r.Context(), `UPDATE agent_jobs SET result=$2, updated_at=now() WHERE id=$1`, jobID, raw)
+	_, _ = s.pool.Exec(r.Context(), `INSERT INTO agent_audit_logs (job_id, user_id, action, detail) VALUES ($1,$2,'chat',$3)`, jobID, userID, []byte(`{}`))
+	httputil.JSON(w, http.StatusOK, map[string]any{
+		"finding_id":    f.ID,
+		"job_id":        jobID,
+		"reply":         result["reply"],
+		"explanation":   result["explanation"],
+		"file_path":     result["file_path"],
+		"start_line":    result["start_line"],
+		"end_line":      result["end_line"],
+		"original":      result["original"],
+		"suggested":     result["suggested"],
+		"suggested_fix": result["suggested_fix"],
+		"model":         result["model"],
+	})
+}
+
 func (s *Service) Remediate(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserID(r.Context())
 	findingID := chi.URLParam(r, "findingID")

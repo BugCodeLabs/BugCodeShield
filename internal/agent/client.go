@@ -48,6 +48,10 @@ func (c *agentClient) Explain(ctx context.Context, payload map[string]any) (map[
 	return c.post(ctx, "/v1/explain", payload, 4*time.Minute)
 }
 
+func (c *agentClient) Chat(ctx context.Context, payload map[string]any) (map[string]any, error) {
+	return c.post(ctx, "/v1/chat", payload, 4*time.Minute)
+}
+
 func (c *agentClient) Remediate(ctx context.Context, payload map[string]any) error {
 	_, err := c.post(ctx, "/v1/remediate", payload, 20*time.Second)
 	return err

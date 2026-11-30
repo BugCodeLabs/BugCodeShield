@@ -102,6 +102,7 @@ func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps D
 			r.Get("/scans/{scanID}/export.sarif", deps.Findings.ExportSARIF)
 			r.Get("/ai/status", deps.Agent.Status)
 			r.Post("/findings/{findingID}/explain", deps.Agent.Explain)
+			r.Post("/findings/{findingID}/chat", deps.Agent.Chat)
 			r.Post("/findings/{findingID}/remediate", deps.Agent.Remediate)
 			r.Get("/agent/jobs/{jobID}", deps.Agent.GetJob)
 			r.Get("/agent/jobs/{jobID}/events", deps.Agent.JobEvents)
