@@ -11,9 +11,12 @@ dist/
 data/scans/
 data/cache/
 data/sources/
+data/agent/
 testdata/**/node_modules/
 
 apps/web/node_modules/
+apps/agent/node_modules/
+apps/agent/dist/
 apps/web/.next/
 apps/web/out/
 apps/web/*.tsbuildinfo

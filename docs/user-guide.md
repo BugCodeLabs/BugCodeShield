@@ -119,14 +119,15 @@ First time: scan `testdata/vulnerable-sample` in this repo so you know the dashb
 
 Export with **JSON** or **SARIF**.
 
-**Ask AI to explain** needs an OpenAI key in **Settings**. The model explains a finding; it does not change your source.
+**Suggest a solution** uses local Mistral (Ollama). It inspects a copy of the source and returns a fix you can copy. It never writes the original.
 
 ## 7. Settings (optional)
 
 Profile menu (icon, top right) → **Settings**:
 
 - GitHub token — private clones
-- OpenAI API key — Ask AI
+- Ollama URL / Mistral model — Ask AI suggestions
+- OpenAI key — unused unless you keep a compatible endpoint for other tools
 
 Tokens are encrypted. The UI only shows a hint after save, not the full secret.
 
@@ -134,7 +135,7 @@ Tokens are encrypted. The UI only shows a hint after save, not the full secret.
 
 - BugCode Shield does not run your app, `npm install`, or tests on the host.
 - A local folder scan does not upload the whole tree.
-- Ask AI never applies a patch for you.
+- Ask AI never applies a patch. It only suggests a fix.
 - Deleting a project does not delete the original folder you scanned on disk.
 
 If a scan finishes with **0 issues**, the tools found nothing in **that** location. Attach the application folder (not an empty or unrelated directory) and start a new scan.

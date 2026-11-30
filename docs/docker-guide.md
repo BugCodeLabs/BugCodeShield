@@ -3,8 +3,10 @@
 Phase 1 is designed to start with:
 
 ```bash
-docker compose up -d
+./scripts/start.sh
 ```
+
+`start.sh` reuses Ollama and `mistral:latest` if they already exist on this PC. It does not download the model again. Compose starts an embedded Ollama only when the host has none (`docker compose --profile embedded-ollama up -d`).
 
 ## What each service does
 
@@ -17,6 +19,9 @@ docker compose up -d
 | `rabbitmq` | `rabbitmq:3.13-management-alpine` | http://localhost:15672 | `rabbitmq:5672` AMQP |
 | `minio` | `bitnamilegacy/minio` (digest-pinned) | http://localhost:9001 console, localhost:9000 S3 | `minio:9000` S3 |
 | `sonarqube` | `sonarqube:26.11.0.134175-community` | http://localhost:9002 | `sonarqube:9000` |
+| `ollama` | `ollama/ollama` (profile `embedded-ollama`) | http://localhost:11435 | `ollama:11434` |
+| `ollama-gateway` | `alpine/socat` | host `11436` → local Ollama `11434` | `host.docker.internal:11436` |
+| `agent` | `apps/agent/Dockerfile` | http://localhost:8088 | `agent:8088` |
 
 Host ports bind to `127.0.0.1` so admin interfaces are not published on your LAN.
 
@@ -31,6 +36,7 @@ Named volumes survive `docker compose down`:
 - `rabbitmq_data`
 - `minio_data`
 - `sonarqube_data`, `sonarqube_extensions`, `sonarqube_logs`
+- `ollama_data`
 
 ## Commands
 

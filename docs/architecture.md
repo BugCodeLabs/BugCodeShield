@@ -7,8 +7,10 @@ BugCode Shield is a Go + Next.js application (Go module `bugcode-shield`, Compos
 | Service | Image / entry | Role |
 | --- | --- | --- |
 | `web` | `apps/web` (Next.js 15) | Landing, auth UI, projects, scan dashboard. Proxies `/backend/*` to the API. |
-| `api` | `cmd/api` | HTTP API, JWT, enqueue scan jobs, serve findings, scan WebSocket. |
+| `api` | `cmd/api` | HTTP API, JWT, enqueue scan jobs, serve findings, scan WebSocket, agent jobs. |
 | `worker` | `cmd/worker` | Consumes RabbitMQ, prepares source, starts scanner containers, writes findings. |
+| `agent` | `apps/agent` (LangGraph.js) | Ollama/Mistral explanation + verified remediation in an isolated workspace. |
+| `ollama` | `ollama/ollama` (profile `embedded-ollama`) | Fallback LLM only if this PC has no Ollama. Default model `mistral:latest` is pulled only when missing. |
 | `postgres` | Postgres 16 | System of record. |
 | `redis` | Redis 7 | Live scan pub/sub (`bugcodeshield:scan-events`) plus health. |
 | `rabbitmq` | RabbitMQ 3.13 | Scan job queue `bugcodeshield.scans`. |
@@ -70,7 +72,7 @@ Worker mounts:
 | Live scan WebSocket | `internal/scan/ws.go`, `internal/live` |
 | Semgrep/Trivy/Gitleaks/SonarQube CLI flags | `internal/scanning/runner.go` |
 | Finding JSON shape | `internal/scanning/normalize.go` |
-| AI explain | `internal/ai` + user keys in `internal/settings` |
+| AI explain / remediate | `internal/agent` + `apps/agent` (LangGraph) + Ollama |
 | Web pages | `apps/web/src/app` |
 | Compose / ports | `docker-compose.yml`, `.env.example` |
 | Schema | `internal/db/migrations/*.sql` (runs on API/worker boot) |

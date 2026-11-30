@@ -62,7 +62,17 @@ Local connect may respond with `status: "choose"` and `matches` when several fol
 | GET | `/api/v1/scans/{scanID}/findings` | Filters: `severity`, `scanner`, `category`, `file`, `q`. Categories: `security_hotspot`, `vulnerability`, `infrastructure`, `secret_leak`, `duplication`, `code_quality` |
 | GET | `/api/v1/scans/{scanID}/export.json` | JSON export |
 | GET | `/api/v1/scans/{scanID}/export.sarif` | SARIF export |
-| POST | `/api/v1/findings/{findingID}/explain` | AI text; needs OpenAI key in Settings or env |
+| POST | `/api/v1/findings/{findingID}/explain` | Agentic explanation via local Ollama/Mistral (read-only tools) |
+| POST | `/api/v1/findings/{findingID}/remediate` | Start verified remediation job (`202`) |
+| GET | `/api/v1/ai/status` | Ollama + agent health |
+| GET | `/api/v1/agent/jobs/{jobID}` | Job state |
+| GET | `/api/v1/agent/jobs/{jobID}/events` | Logs (`?stream=1` for SSE) |
+| GET | `/api/v1/agent/jobs/{jobID}/ws` | WebSocket (`?token=<jwt>`) |
+| GET | `/api/v1/agent/jobs/{jobID}/result` | Analysis, plan, diff, verification |
+| GET | `/api/v1/agent/jobs/{jobID}/patch` | Unified diff download |
+| POST | `/api/v1/agent/jobs/{jobID}/approve` | Apply verified patch (local origin only) |
+| POST | `/api/v1/agent/jobs/{jobID}/reject` | Discard sandbox |
+| POST | `/api/v1/agent/jobs/{jobID}/cancel` | Stop a running job |
 
 Allowed `scanners` values: `semgrep`, `trivy`, `gitleaks`, `sonarqube`, `dependency-check`. Default if omitted: the first three.
 

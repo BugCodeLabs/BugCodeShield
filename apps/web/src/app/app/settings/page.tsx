@@ -9,6 +9,10 @@ const emptySettings: UserSettings = {
   openai_api_key_set: false,
   openai_base_url: "",
   openai_model: "",
+  ai_provider: "ollama",
+  ollama_base_url: "",
+  ollama_model: "",
+  ai_ready: true,
 };
 
 export default function SettingsPage() {
@@ -17,6 +21,9 @@ export default function SettingsPage() {
   const [openaiKey, setOpenaiKey] = useState("");
   const [openaiBase, setOpenaiBase] = useState("");
   const [openaiModel, setOpenaiModel] = useState("");
+  const [ollamaBase, setOllamaBase] = useState("");
+  const [ollamaModel, setOllamaModel] = useState("");
+  const [aiStatus, setAiStatus] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [loading, setLoading] = useState(true);
@@ -27,6 +34,8 @@ export default function SettingsPage() {
     setSettings(view);
     setOpenaiBase(view.openai_base_url);
     setOpenaiModel(view.openai_model);
+    setOllamaBase(view.ollama_base_url);
+    setOllamaModel(view.ollama_model);
     setGithubToken("");
     setOpenaiKey("");
   }
@@ -47,6 +56,9 @@ export default function SettingsPage() {
       const body: Record<string, string> = {
         openai_base_url: openaiBase,
         openai_model: openaiModel,
+        ai_provider: "ollama",
+        ollama_base_url: ollamaBase,
+        ollama_model: ollamaModel,
       };
       if (githubToken.trim()) body.github_token = githubToken.trim();
       if (openaiKey.trim()) body.openai_api_key = openaiKey.trim();
@@ -113,6 +125,39 @@ export default function SettingsPage() {
                 {clearing === "github" ? "Removing…" : "Remove GitHub token"}
               </GhostButton>
             )}
+          </div>
+        </Card>
+
+        <Card>
+          <h2 className="text-lg font-medium">Local LLM (Ollama)</h2>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Ask AI suggests a fix with local Mistral through Ollama. It does not change your files.
+            The model is pulled only if it is missing.
+          </p>
+          <div className="mt-4 space-y-3">
+            <div>
+              <Label>Model</Label>
+              <Input value={ollamaModel} onChange={(e) => setOllamaModel(e.target.value)} placeholder="mistral:latest" />
+            </div>
+            <div>
+              <Label>Ollama base URL</Label>
+              <Input value={ollamaBase} onChange={(e) => setOllamaBase(e.target.value)} placeholder="http://127.0.0.1:11434" />
+            </div>
+            <GhostButton
+              type="button"
+              onClick={async () => {
+                setAiStatus("");
+                try {
+                  const status = await api.get<{ ai_ready: boolean; error?: string; agent?: { ollama?: { error?: string; ok?: boolean } } }>("/api/v1/ai/status");
+                  setAiStatus(status.ai_ready ? "Ollama is reachable and the agent is ready." : status.error || status.agent?.ollama?.error || "Ollama is not ready");
+                } catch (err) {
+                  setAiStatus(err instanceof Error ? err.message : "Could not test Ollama");
+                }
+              }}
+            >
+              Test Ollama connection
+            </GhostButton>
+            {aiStatus && <p className="text-sm text-[var(--muted)]">{aiStatus}</p>}
           </div>
         </Card>
 

@@ -49,7 +49,7 @@ docker compose down -v       # DELETE data
 
 The worker mounts the host Docker socket. Scanner containers never receive that socket.
 
-Set `OPENAI_API_KEY` or save a key in **Settings** if you want Ask AI. It explains findings only; it never writes your code.
+Ask AI suggests a fix using the Ollama already on this PC. `mistral:latest` is pulled only if it is missing. It does not change your files. See [`docs/agent.md`](docs/agent.md).
 
 ## Documentation
 

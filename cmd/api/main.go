@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"bugcode-shield/internal/agent"
 	"bugcode-shield/internal/ai"
 	"bugcode-shield/internal/auth"
 	"bugcode-shield/internal/config"
@@ -89,6 +90,24 @@ func main() {
 	scans := scan.New(clients.Postgres, orgs, q, events, authSvc)
 	findings := finding.New(clients.Postgres, orgs)
 	aiSvc := ai.New(findings, settingsSvc, cfg.OpenAIAPIKey, cfg.OpenAIBaseURL, cfg.OpenAIModel)
+	agentSvc := agent.New(clients.Postgres, orgs, findings, settingsSvc, clients.MinIO, source.Paths{
+		HostHome:      cfg.ScanHostHome,
+		ContainerHome: cfg.ScanContainerHome,
+		SourcesDir:    cfg.ScanSources,
+		HostSources:   cfg.ScanHostSources,
+	}, agent.Config{
+		AgentURL:      cfg.AgentURL,
+		Workspace:     cfg.AgentWorkspace,
+		HostWorkspace: cfg.AgentHostWorkspace,
+		OllamaBaseURL: cfg.OllamaBaseURL,
+		OllamaModel:   cfg.OllamaModel,
+		MaxSteps:      cfg.AgentMaxSteps,
+		MaxRetries:    cfg.AgentMaxRetries,
+		Bucket:        cfg.MinIOBucket,
+		EncKey:        encKey,
+	})
+	agentHub := agent.NewHub(clients.Redis, agentSvc)
+	go agentHub.Serve(ctx)
 	checker := health.New(clients)
 
 	srv := server.New(cfg, logger, checker, server.Deps{
@@ -100,6 +119,8 @@ func main() {
 		Findings: findings,
 		AI:       aiSvc,
 		Settings: settingsSvc,
+		Agent:    agentSvc,
+		AgentHub: agentHub,
 	})
 
 	go func() {

@@ -157,14 +157,14 @@ flowchart LR
   Enc[AES-GCM ENCRYPTION_KEY]
   US[(user_settings)]
   Explain[POST /findings/:id/explain]
-  OpenAI[OpenAI-compatible API]
+  Agent[LangGraph agent + Ollama Mistral]
 
   Settings --> Enc --> US
-  Explain --> US
-  Explain --> OpenAI
+  Explain --> Agent
+  Remediate[POST /findings/:id/remediate] --> Agent
 ```
 
-Ask AI uses the user's saved OpenAI key first, then `OPENAI_API_KEY` from the environment. No key → `ai_disabled` and the UI points at Settings. The model must not apply code changes.
+Ask AI uses the local Ollama/Mistral agent. Source is copied into `data/agent/<job>/workspace` for a read-only look. The original tree is never written. If Ollama is down → `ai_disabled`.
 
 ## Where logs go
 

@@ -37,6 +37,13 @@ export function scanSocketURL(origin: string, scanId: string, token: string) {
   return url.toString();
 }
 
+export function agentSocketURL(origin: string, jobId: string, token: string) {
+  const base = origin.replace(/\/$/, "");
+  const url = new URL(`${base}/api/v1/agent/jobs/${encodeURIComponent(jobId)}/ws`);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -105,6 +112,31 @@ export type UserSettings = {
   openai_api_key_hint?: string;
   openai_base_url: string;
   openai_model: string;
+  ai_provider: string;
+  ollama_base_url: string;
+  ollama_model: string;
+  ai_ready: boolean;
+};
+
+export type AgentJobEvent = {
+  id?: number;
+  state?: string;
+  level: string;
+  message: string;
+  payload?: Record<string, unknown>;
+  created_at?: string;
+};
+
+export type AgentJob = {
+  id: string;
+  finding_id: string;
+  state: string;
+  attempt: number;
+  max_retries: number;
+  error_message?: string;
+  result: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
 };
 export type Organization = { id: string; name: string; slug: string; role: string };
 export type Project = {

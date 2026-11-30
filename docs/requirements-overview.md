@@ -17,10 +17,10 @@ This document is the product contract for new contributors. If a change fights t
 | Area | Requirement |
 | --- | --- |
 | UI | Next.js web app only. No desktop shell unless explicitly requested. |
-| Auth | Email/password, JWT, per-user settings (GitHub token, OpenAI key). |
+| Auth | Email/password, JWT, per-user settings (GitHub token, Ollama/AI). |
 | Sources | Local folder (scan in place), ZIP extract-to-disk or upload, GitHub clone. |
 | Scans | Async jobs via RabbitMQ. Status `QUEUED` → `PREPARING` → `RUNNING` → `COMPLETED` / `FAILED` / `CANCELLED`. |
-| Findings | Normalized model, JSON + SARIF export, optional AI explain (never auto-applies code). |
+| Findings | Normalized model, JSON + SARIF export, agentic explain + verified remediation (never auto-applies code). |
 | Ops | Docker Compose for local and default deploy. Postgres is the system of record. |
 
 ## Out of scope (unless requested)

@@ -12,5 +12,5 @@
 | 7 Trivy | Done | Filesystem/dependency/config findings |
 | 8 Gitleaks | Done | Redacted secret findings |
 | 9 Unified dashboard | Done | Filters, history, JSON/SARIF export |
-| 10 AI assistant | Done | Optional OpenAI-compatible explain |
+| 10 AI assistant | Done | Ollama/Mistral LangGraph agent: explain + verified remediation |
 | 11 Production readiness | Partial | Unit tests, CI workflow, Compose deploy |

@@ -11,6 +11,7 @@ Core tables:
 - `scans` — lifecycle `QUEUED` → `PREPARING` → `RUNNING` → `COMPLETED` / `FAILED` / `CANCELLED`
 - `findings` — normalized scanner results, unique per `(scan_id, fingerprint)`; `category` groups hotspot / vulnerability / infrastructure / secret leak / duplication / code quality
 - `scan_logs` — operator-visible progress
-- `user_settings` — encrypted GitHub token and OpenAI key, plus optional model / base URL
+- `user_settings` — encrypted GitHub token, optional OpenAI key, Ollama URL/model, `ai_provider`
+- `agent_jobs` / `agent_job_events` / `agent_audit_logs` — remediation state machine, logs, approvals
 
-Migrations: `001_init.sql`, `002_local_path.sql`, `003_user_settings.sql`, `004_finding_category.sql`, `005_scan_source_cascade.sql`. Applied automatically on API and worker startup. Deleting a project removes its sources, scans, findings, and logs.
+Migrations: `001_init.sql` through `006_agent_jobs.sql`. Applied automatically on API and worker startup. Deleting a project removes its sources, scans, findings, and logs.

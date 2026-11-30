@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"bugcode-shield/internal/agent"
 	"bugcode-shield/internal/ai"
 	"bugcode-shield/internal/auth"
 	"bugcode-shield/internal/config"
@@ -32,6 +33,8 @@ type Deps struct {
 	Findings *finding.Service
 	AI       *ai.Service
 	Settings *settings.Service
+	Agent    *agent.Service
+	AgentHub *agent.Hub
 }
 
 func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps Deps) *http.Server {
@@ -64,6 +67,7 @@ func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps D
 		r.Post("/auth/register", deps.Auth.Register)
 		r.Post("/auth/login", deps.Auth.Login)
 		r.Get("/scans/{scanID}/ws", deps.Scans.Stream)
+		r.Get("/agent/jobs/{jobID}/ws", deps.Agent.Stream(deps.AgentHub, deps.Auth))
 
 		r.Group(func(r chi.Router) {
 			r.Use(deps.Auth.Middleware)
@@ -96,7 +100,16 @@ func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps D
 			r.Get("/scans/{scanID}/findings", deps.Findings.List)
 			r.Get("/scans/{scanID}/export.json", deps.Findings.ExportJSON)
 			r.Get("/scans/{scanID}/export.sarif", deps.Findings.ExportSARIF)
-			r.Post("/findings/{findingID}/explain", deps.AI.Explain)
+			r.Get("/ai/status", deps.Agent.Status)
+			r.Post("/findings/{findingID}/explain", deps.Agent.Explain)
+			r.Post("/findings/{findingID}/remediate", deps.Agent.Remediate)
+			r.Get("/agent/jobs/{jobID}", deps.Agent.GetJob)
+			r.Get("/agent/jobs/{jobID}/events", deps.Agent.JobEvents)
+			r.Get("/agent/jobs/{jobID}/result", deps.Agent.JobResult)
+			r.Get("/agent/jobs/{jobID}/patch", deps.Agent.Patch)
+			r.Post("/agent/jobs/{jobID}/approve", deps.Agent.Approve)
+			r.Post("/agent/jobs/{jobID}/reject", deps.Agent.Reject)
+			r.Post("/agent/jobs/{jobID}/cancel", deps.Agent.Cancel)
 		})
 	})
 

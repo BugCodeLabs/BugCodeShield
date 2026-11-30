@@ -2,6 +2,7 @@
 
 import { api, getToken, getWsOrigin, scanSocketURL, type Finding, type Scan, type ScanLog, type UserSettings } from "@/lib/api";
 import { ISSUE_CATEGORIES, issueCategory, scannerGuide } from "@/lib/scanners";
+import { AgentPanel } from "@/components/agent-panel";
 import { Card, CategoryBadge, GhostButton, Input, LoadingScreen, SeverityBadge, Spinner } from "@/components/ui";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -41,9 +42,6 @@ export default function ScanIssuesPage() {
   const [fileFilter, setFileFilter] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Finding | null>(null);
-  const [explanation, setExplanation] = useState("");
-  const [explainError, setExplainError] = useState("");
-  const [explaining, setExplaining] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [exporting, setExporting] = useState("");
   const [aiReady, setAiReady] = useState(false);
@@ -198,7 +196,7 @@ export default function ScanIssuesPage() {
       if (!gotSnapshot && !usingPoll) startPoll();
     }, 4000);
     connectWS().catch(() => startPoll());
-    api.get<UserSettings>("/api/v1/settings").then((view) => setAiReady(view.openai_api_key_set)).catch(() => undefined);
+    api.get<UserSettings>("/api/v1/settings").then((view) => setAiReady(view.ai_ready || view.ai_provider === "ollama")).catch(() => undefined);
     return () => {
       stop = true;
       window.clearTimeout(pollTimer);
@@ -299,21 +297,6 @@ export default function ScanIssuesPage() {
       URL.revokeObjectURL(url);
     } finally {
       setExporting("");
-    }
-  }
-
-  async function explain(finding: Finding) {
-    setSelected(finding);
-    setExplanation("");
-    setExplainError("");
-    setExplaining(true);
-    try {
-      const res = await api.post<{ explanation: string; disclaimer: string }>(`/api/v1/findings/${finding.id}/explain`);
-      setExplanation(`${res.disclaimer}\n\n${res.explanation}`);
-    } catch (err) {
-      setExplainError(err instanceof Error ? err.message : "AI unavailable");
-    } finally {
-      setExplaining(false);
     }
   }
 
@@ -517,7 +500,7 @@ export default function ScanIssuesPage() {
                 <button
                   key={finding.id}
                   type="button"
-                  onClick={() => { setSelected(finding); setExplanation(""); setExplainError(""); }}
+                  onClick={() => setSelected(finding)}
                   className={`w-full rounded-lg border p-3 text-left hover:border-[var(--accent)] ${selected?.id === finding.id ? "border-[var(--accent)]" : "border-[var(--border)]"}`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -569,19 +552,7 @@ export default function ScanIssuesPage() {
                 </p>
               )}
               {selected.remediation && <p><span className="text-[var(--muted)]">Remediation: </span>{selected.remediation}</p>}
-              {!aiReady && (
-                <p className="text-sm text-[var(--muted)]">
-                  Save an OpenAI API key in <Link className="underline" href="/app/settings">Settings</Link> to use Ask AI on this and later scans.
-                </p>
-              )}
-              <GhostButton type="button" loading={explaining} onClick={() => explain(selected)}>{explaining ? "Asking AI…" : "Ask AI to explain"}</GhostButton>
-              {explainError && (
-                <p className="text-sm text-[var(--down)]">
-                  {explainError}{" "}
-                  <Link className="underline" href="/app/settings">Open Settings</Link>
-                </p>
-              )}
-              {explanation && <pre className="whitespace-pre-wrap text-sm text-[var(--muted)]">{explanation}</pre>}
+              <AgentPanel finding={selected} aiReady={aiReady} />
             </div>
           )}
         </Card>

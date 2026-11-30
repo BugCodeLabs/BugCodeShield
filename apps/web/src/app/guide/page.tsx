@@ -21,7 +21,7 @@ const steps = [
   { n: "3", title: "Point at your code", href: "/app", text: "Folder on this PC, a ZIP, or a GitHub repo. Only that location is scanned." },
   { n: "4", title: "Pick scanners", href: "/app", text: "Semgrep, Trivy, Gitleaks. SonarQube and Dependency-Check are optional." },
   { n: "5", title: "Watch the scan", href: "/app", text: "Live logs, then issues. Nothing is listed until every tool finishes." },
-  { n: "6", title: "Review and export", href: "/app", text: "Group by hotspot, vulnerability, infrastructure, secret leak, duplication, and quality. Export JSON or SARIF. Ask AI if you saved a key." },
+  { n: "6", title: "Review and export", href: "/app", text: "Group by hotspot, vulnerability, infrastructure, secret leak, duplication, and quality. Export JSON or SARIF. Ask AI for a suggested fix with local Mistral." },
 ];
 
 const sources = [
@@ -160,7 +160,7 @@ export default function GuidePage() {
               <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-400">
                 <li>Profile icon → Settings.</li>
                 <li>GitHub token for private repositories.</li>
-                <li>OpenAI key to explain a finding. Code is never changed for you.</li>
+                <li>Ask AI uses local Mistral to suggest a fix. It does not change your files.</li>
                 <li>Saved secrets are encrypted; the UI only shows a hint.</li>
               </ul>
             </article>

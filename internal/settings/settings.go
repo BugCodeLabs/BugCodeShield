@@ -30,6 +30,10 @@ type View struct {
 	OpenAIAPIKeyHint string `json:"openai_api_key_hint,omitempty"`
 	OpenAIBaseURL    string `json:"openai_base_url"`
 	OpenAIModel      string `json:"openai_model"`
+	AIProvider       string `json:"ai_provider"`
+	OllamaBaseURL    string `json:"ollama_base_url"`
+	OllamaModel      string `json:"ollama_model"`
+	AIReady          bool   `json:"ai_ready"`
 }
 
 type row struct {
@@ -37,6 +41,9 @@ type row struct {
 	openaiCipher []byte
 	baseURL      string
 	model        string
+	provider     string
+	ollamaBase   string
+	ollamaModel  string
 }
 
 type updateRequest struct {
@@ -46,6 +53,9 @@ type updateRequest struct {
 	OpenAIModel       *string `json:"openai_model"`
 	ClearGitHubToken  bool    `json:"clear_github_token"`
 	ClearOpenAIAPIKey bool    `json:"clear_openai_api_key"`
+	AIProvider        *string `json:"ai_provider"`
+	OllamaBaseURL     *string `json:"ollama_base_url"`
+	OllamaModel       *string `json:"ollama_model"`
 }
 
 func (s *Service) Get(w http.ResponseWriter, r *http.Request) {
@@ -96,16 +106,31 @@ func (s *Service) Update(w http.ResponseWriter, r *http.Request) {
 	if req.OpenAIModel != nil {
 		current.model = strings.TrimSpace(*req.OpenAIModel)
 	}
+	if req.AIProvider != nil {
+		current.provider = strings.TrimSpace(*req.AIProvider)
+	}
+	if req.OllamaBaseURL != nil {
+		current.ollamaBase = strings.TrimRight(strings.TrimSpace(*req.OllamaBaseURL), "/")
+	}
+	if req.OllamaModel != nil {
+		current.ollamaModel = strings.TrimSpace(*req.OllamaModel)
+	}
+	if current.provider == "" {
+		current.provider = "ollama"
+	}
 	if _, err := s.pool.Exec(r.Context(), `
-		INSERT INTO user_settings (user_id, github_token_ciphertext, openai_api_key_ciphertext, openai_base_url, openai_model, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now())
+		INSERT INTO user_settings (user_id, github_token_ciphertext, openai_api_key_ciphertext, openai_base_url, openai_model, ai_provider, ollama_base_url, ollama_model, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (user_id) DO UPDATE SET
 			github_token_ciphertext = EXCLUDED.github_token_ciphertext,
 			openai_api_key_ciphertext = EXCLUDED.openai_api_key_ciphertext,
 			openai_base_url = EXCLUDED.openai_base_url,
 			openai_model = EXCLUDED.openai_model,
+			ai_provider = EXCLUDED.ai_provider,
+			ollama_base_url = EXCLUDED.ollama_base_url,
+			ollama_model = EXCLUDED.ollama_model,
 			updated_at = now()
-	`, userID, nullBytes(current.githubCipher), nullBytes(current.openaiCipher), current.baseURL, current.model); err != nil {
+	`, userID, nullBytes(current.githubCipher), nullBytes(current.openaiCipher), current.baseURL, current.model, current.provider, current.ollamaBase, current.ollamaModel); err != nil {
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
 		return
 	}
@@ -125,6 +150,24 @@ func (s *Service) GitHubToken(ctx context.Context, userID string) (string, error
 	return s.decrypt(current.githubCipher)
 }
 
+type AIConfig struct {
+	Provider      string
+	OllamaBaseURL string
+	OllamaModel   string
+}
+
+func (s *Service) AI(ctx context.Context, userID string) (AIConfig, error) {
+	current, err := s.load(ctx, userID)
+	if err != nil {
+		return AIConfig{}, err
+	}
+	provider := current.provider
+	if provider == "" {
+		provider = "ollama"
+	}
+	return AIConfig{Provider: provider, OllamaBaseURL: current.ollamaBase, OllamaModel: current.ollamaModel}, nil
+}
+
 func (s *Service) OpenAI(ctx context.Context, userID string) (key, baseURL, model string, err error) {
 	current, err := s.load(ctx, userID)
 	if err != nil {
@@ -142,7 +185,18 @@ func (s *Service) view(ctx context.Context, userID string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	out := View{OpenAIBaseURL: current.baseURL, OpenAIModel: current.model}
+	provider := current.provider
+	if provider == "" {
+		provider = "ollama"
+	}
+	out := View{
+		OpenAIBaseURL: current.baseURL,
+		OpenAIModel:   current.model,
+		AIProvider:    provider,
+		OllamaBaseURL: current.ollamaBase,
+		OllamaModel:   current.ollamaModel,
+		AIReady:       provider == "ollama" || len(current.openaiCipher) > 0,
+	}
 	if github, err := s.decrypt(current.githubCipher); err != nil {
 		return View{}, err
 	} else if github != "" {
@@ -161,9 +215,10 @@ func (s *Service) view(ctx context.Context, userID string) (View, error) {
 func (s *Service) load(ctx context.Context, userID string) (row, error) {
 	var current row
 	err := s.pool.QueryRow(ctx, `
-		SELECT github_token_ciphertext, openai_api_key_ciphertext, openai_base_url, openai_model
+		SELECT github_token_ciphertext, openai_api_key_ciphertext, openai_base_url, openai_model,
+		       COALESCE(ai_provider, 'ollama'), COALESCE(ollama_base_url, ''), COALESCE(ollama_model, '')
 		FROM user_settings WHERE user_id=$1
-	`, userID).Scan(&current.githubCipher, &current.openaiCipher, &current.baseURL, &current.model)
+	`, userID).Scan(&current.githubCipher, &current.openaiCipher, &current.baseURL, &current.model, &current.provider, &current.ollamaBase, &current.ollamaModel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row{}, nil
 	}

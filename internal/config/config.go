@@ -37,21 +37,28 @@ type Config struct {
 	MinIOUseSSL    bool
 	MinIOBucket    string
 
-	JWTSecret         string
-	EncryptionKey     string
-	ScanWorkspace     string
-	ScanHostWorkspace string
-	ScanHostCache     string
-	ScanHostHome      string
-	ScanContainerHome string
-	ScanSources       string
-	ScanHostSources   string
-	ScannerNetwork    string
-	SonarQubeURL      string
-	SonarQubePassword string
-	OpenAIAPIKey      string
-	OpenAIBaseURL     string
-	OpenAIModel       string
+	JWTSecret          string
+	EncryptionKey      string
+	ScanWorkspace      string
+	ScanHostWorkspace  string
+	ScanHostCache      string
+	ScanHostHome       string
+	ScanContainerHome  string
+	ScanSources        string
+	ScanHostSources    string
+	ScannerNetwork     string
+	SonarQubeURL       string
+	SonarQubePassword  string
+	OpenAIAPIKey       string
+	OpenAIBaseURL      string
+	OpenAIModel        string
+	AgentURL           string
+	AgentWorkspace     string
+	AgentHostWorkspace string
+	OllamaBaseURL      string
+	OllamaModel        string
+	AgentMaxSteps      int
+	AgentMaxRetries    int
 }
 
 func Load() (Config, error) {
@@ -80,21 +87,26 @@ func Load() (Config, error) {
 		MinIOSecretKey: os.Getenv("MINIO_ROOT_PASSWORD"),
 		MinIOBucket:    getenv("MINIO_BUCKET", "bugcodeshield"),
 
-		JWTSecret:         os.Getenv("JWT_SECRET"),
-		EncryptionKey:     os.Getenv("ENCRYPTION_KEY"),
-		ScanWorkspace:     getenv("SCAN_WORKSPACE", "/var/lib/bugcodeshield/scans"),
-		ScanHostWorkspace: getenv("SCAN_HOST_WORKSPACE", "./data/scans"),
-		ScanHostCache:     os.Getenv("SCAN_HOST_CACHE"),
-		ScanHostHome:      os.Getenv("SCAN_HOST_HOME"),
-		ScanContainerHome: getenv("SCAN_CONTAINER_HOME", "/host-home"),
-		ScanSources:       getenv("SCAN_SOURCES", "/var/lib/bugcodeshield/sources"),
-		ScanHostSources:   os.Getenv("SCAN_HOST_SOURCES"),
-		ScannerNetwork:    os.Getenv("SCANNER_NETWORK"),
-		SonarQubeURL:      os.Getenv("SONARQUBE_URL"),
-		SonarQubePassword: os.Getenv("SONARQUBE_ADMIN_PASSWORD"),
-		OpenAIAPIKey:      os.Getenv("OPENAI_API_KEY"),
-		OpenAIBaseURL:     getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-		OpenAIModel:       getenv("OPENAI_MODEL", "gpt-4o-mini"),
+		JWTSecret:          os.Getenv("JWT_SECRET"),
+		EncryptionKey:      os.Getenv("ENCRYPTION_KEY"),
+		ScanWorkspace:      getenv("SCAN_WORKSPACE", "/var/lib/bugcodeshield/scans"),
+		ScanHostWorkspace:  getenv("SCAN_HOST_WORKSPACE", "./data/scans"),
+		ScanHostCache:      os.Getenv("SCAN_HOST_CACHE"),
+		ScanHostHome:       os.Getenv("SCAN_HOST_HOME"),
+		ScanContainerHome:  getenv("SCAN_CONTAINER_HOME", "/host-home"),
+		ScanSources:        getenv("SCAN_SOURCES", "/var/lib/bugcodeshield/sources"),
+		ScanHostSources:    os.Getenv("SCAN_HOST_SOURCES"),
+		ScannerNetwork:     os.Getenv("SCANNER_NETWORK"),
+		SonarQubeURL:       os.Getenv("SONARQUBE_URL"),
+		SonarQubePassword:  os.Getenv("SONARQUBE_ADMIN_PASSWORD"),
+		OpenAIAPIKey:       os.Getenv("OPENAI_API_KEY"),
+		OpenAIBaseURL:      getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+		OpenAIModel:        getenv("OPENAI_MODEL", "gpt-4o-mini"),
+		AgentURL:           getenv("AGENT_URL", "http://127.0.0.1:8088"),
+		AgentWorkspace:     getenv("AGENT_WORKSPACE", "/var/lib/bugcodeshield/agent"),
+		AgentHostWorkspace: getenv("AGENT_HOST_WORKSPACE", "./data/agent"),
+		OllamaBaseURL:      getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+		OllamaModel:        getenv("OLLAMA_MODEL", "mistral:latest"),
 	}
 
 	var err error
@@ -115,6 +127,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.MinIOUseSSL, err = getenvBool("MINIO_USE_SSL", false)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AgentMaxSteps, err = getenvInt("AGENT_MAX_STEPS", 20)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AgentMaxRetries, err = getenvInt("AGENT_MAX_RETRIES", 3)
 	if err != nil {
 		return Config{}, err
 	}

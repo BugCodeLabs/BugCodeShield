@@ -44,7 +44,7 @@ func (s *Service) Explain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(apiKey) == "" {
-		httputil.Error(w, http.StatusServiceUnavailable, "ai_disabled", "Add an OpenAI API key in Settings to use Ask AI. Recommendations are never applied automatically.")
+		httputil.Error(w, http.StatusServiceUnavailable, "ai_disabled", "Start local Ollama with mistral:latest to use Ask AI. Recommendations are never applied automatically.")
 		return
 	}
 	findingID := chi.URLParam(r, "findingID")

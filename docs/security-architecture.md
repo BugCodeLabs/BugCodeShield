@@ -9,7 +9,8 @@
 - Health JSON never includes connection strings or raw infrastructure errors.
 - The **worker** mounts the host Docker socket so it can `docker run` scanners. **Scanner containers never receive that socket.**
 - API and web images run as non-root. The worker must talk to Docker.
-- GitHub and OpenAI tokens in Settings are AES-GCM ciphertext. The UI only shows a hint (`••••abcd`).
+- GitHub and optional OpenAI tokens in Settings are AES-GCM ciphertext. The UI only shows a hint (`••••abcd`).
+- The AI agent copies source into an isolated workspace. Sandbox containers have no Docker socket, no network, dropped capabilities, and allowlisted commands only. Original repositories change only after Approve plus a revision check.
 - Scanner logs are sanitized before they are stored for the dashboard.
 - Scan WebSocket auth uses `?token=` (browsers cannot set `Authorization` on `WebSocket`). The HTTP request logger records `path`, not the query string. Do not log `RawQuery` for that route.
 

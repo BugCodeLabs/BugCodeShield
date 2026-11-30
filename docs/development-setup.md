@@ -28,6 +28,17 @@ go run ./cmd/api
 
 Keep `POSTGRES_HOST=localhost` (the `.env.example` default) for this mode. Compose overrides those hosts to service names for the `api` container.
 
+## Native agent (optional)
+
+```bash
+cd apps/agent
+npm install
+npm test
+OLLAMA_BASE_URL=http://127.0.0.1:11434 npm run dev
+```
+
+Ollama must already be running with `mistral:latest`. See [AI agent](./agent.md).
+
 ## Native web (optional)
 
 ```bash

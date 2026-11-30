@@ -21,6 +21,7 @@ People **using** the product (scan their own project): [User guide](./user-guide
 | [Security policy](../SECURITY.md) | Private vulnerability reports |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Community standards |
 | [Implementation roadmap](./implementation-roadmap.md) | Phase status |
+| [AI agent](./agent.md) | Ollama, LangGraph, tools, verify, approve |
 
 Day-one path:
 
