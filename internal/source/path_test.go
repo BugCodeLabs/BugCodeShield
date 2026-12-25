@@ -93,3 +93,44 @@ func TestCountScanFilesSkipsNodeModules(t *testing.T) {
 		t.Fatalf("counted %d, want 1", n)
 	}
 }
+
+func TestResolveRejectsPrivateFolders(t *testing.T) {
+	home := t.TempDir()
+	for _, dir := range []string{".ssh", ".config/app", "Projects/app", "Projects/a:b"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(home, "Projects", "keys")); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(home, "Projects", "outside")); err != nil {
+		t.Fatal(err)
+	}
+	p := Paths{HostHome: home, ContainerHome: home}
+	for _, dir := range []string{"", ".ssh", ".SSH", ".config/app", "Projects/keys", "Projects/outside", "Projects/a:b", "Projects/../.ssh"} {
+		if _, _, err := p.Resolve(filepath.Join(home, dir)); err == nil {
+			t.Errorf("%q was accepted", dir)
+		}
+	}
+	if _, _, err := p.Resolve(filepath.Join(home, "Projects", "app")); err != nil {
+		t.Errorf("normal project was rejected: %v", err)
+	}
+}
+
+func TestToViewMapsHostPaths(t *testing.T) {
+	p := Paths{HostHome: "/home/u", ContainerHome: "/host-home", HostSources: "/home/u/bcs/data/sources", SourcesDir: "/srv/sources"}
+	for host, view := range map[string]string{
+		"/home/u/app":                    "/host-home/app",
+		"/home/u/bcs/data/sources/1/src": "/srv/sources/1/src",
+		"/home/user2/app":                "/home/user2/app",
+	} {
+		if got := p.ToView(host); got != view {
+			t.Errorf("ToView(%s) = %s, want %s", host, got, view)
+		}
+	}
+	if got := p.toHost("/srv/sources/1/src"); got != "/home/u/bcs/data/sources/1/src" {
+		t.Errorf("toHost = %s", got)
+	}
+}

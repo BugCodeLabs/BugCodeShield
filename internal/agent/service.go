@@ -24,6 +24,7 @@ import (
 
 type Config struct {
 	AgentURL      string
+	AgentToken    string
 	Workspace     string
 	HostWorkspace string
 	OllamaBaseURL string
@@ -66,7 +67,7 @@ func New(pool *pgxpool.Pool, orgs *org.Service, findings *finding.Service, creds
 		bucket:        cfg.Bucket,
 		encKey:        cfg.EncKey,
 		paths:         paths,
-		client:        newAgentClient(cfg.AgentURL),
+		client:        newAgentClient(cfg.AgentURL, cfg.AgentToken),
 		cfg:           cfg,
 		workspace:     cfg.Workspace,
 		hostWorkspace: cfg.HostWorkspace,
@@ -115,11 +116,11 @@ func (s *Service) ingestEvent(ctx context.Context, ev Event) {
 		finished := terminal(ev.State)
 		if ev.Type == "result" && ev.Payload != nil {
 			raw, _ := json.Marshal(ev.Payload)
-			_, _ = s.pool.Exec(ctx, `UPDATE agent_jobs SET state=$2, result=$3, error_message=$4, updated_at=now(), finished_at=CASE WHEN $5 THEN now() ELSE finished_at END WHERE id=$1`,
+			_, _ = s.pool.Exec(ctx, `UPDATE agent_jobs SET state=$2, result=$3, error_message=$4, updated_at=now(), finished_at=CASE WHEN $5 THEN now() ELSE finished_at END WHERE id=$1 AND state NOT IN ('CANCELLED','REJECTED','COMPLETED')`,
 				ev.JobID, ev.State, raw, ev.Message, finished)
 			return
 		}
-		_, _ = s.pool.Exec(ctx, `UPDATE agent_jobs SET state=$2, error_message=CASE WHEN $3 IN ('FAILED') THEN $4 ELSE error_message END, updated_at=now(), finished_at=CASE WHEN $5 THEN now() ELSE finished_at END WHERE id=$1`,
+		_, _ = s.pool.Exec(ctx, `UPDATE agent_jobs SET state=$2, error_message=CASE WHEN $3 IN ('FAILED') THEN $4 ELSE error_message END, updated_at=now(), finished_at=CASE WHEN $5 THEN now() ELSE finished_at END WHERE id=$1 AND state NOT IN ('CANCELLED','REJECTED','COMPLETED')`,
 			ev.JobID, ev.State, ev.State, ev.Message, finished)
 	}
 }
@@ -213,6 +214,7 @@ func (s *Service) createJob(ctx context.Context, userID, kind string, f finding.
 	id := uuid.NewString()
 	mat, err := s.materialize(ctx, f.ScanID, id)
 	if err != nil {
+		s.removeWorkspace(id)
 		return Job{}, materialized{}, fmt.Errorf("materialize: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `
@@ -220,6 +222,7 @@ func (s *Service) createJob(ctx context.Context, userID, kind string, f finding.
 		VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7,$8,$9,$10,$11,$12)
 	`, id, f.ID, f.ScanID, f.ProjectID, userID, kind, s.cfg.MaxRetries, filepath.Join(s.workspace, id, "workspace"), mat.HostWorkspace, mat.OriginKind, nullStr(mat.OriginPath), mat.Revision)
 	if err != nil {
+		s.removeWorkspace(id)
 		if strings.Contains(strings.ToLower(err.Error()), "agent_jobs_active_remediate") {
 			return Job{}, materialized{}, fmt.Errorf("a remediation job is already running for this finding")
 		}

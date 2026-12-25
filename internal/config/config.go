@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -53,6 +55,7 @@ type Config struct {
 	OpenAIBaseURL      string
 	OpenAIModel        string
 	AgentURL           string
+	AgentToken         string
 	AgentWorkspace     string
 	AgentHostWorkspace string
 	OllamaBaseURL      string
@@ -103,6 +106,7 @@ func Load() (Config, error) {
 		OpenAIBaseURL:      getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		OpenAIModel:        getenv("OPENAI_MODEL", "gpt-4o-mini"),
 		AgentURL:           getenv("AGENT_URL", "http://127.0.0.1:8088"),
+		AgentToken:         strings.TrimSpace(os.Getenv("AGENT_TOKEN")),
 		AgentWorkspace:     getenv("AGENT_WORKSPACE", "/var/lib/bugcodeshield/agent"),
 		AgentHostWorkspace: getenv("AGENT_HOST_WORKSPACE", "./data/agent"),
 		OllamaBaseURL:      getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
@@ -165,19 +169,41 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("missing required environment variables: %s", strings.Join(missing, ", "))
 	}
 
+	if err := cfg.checkSecrets(); err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
 }
 
+// publishedEncryptionKey shipped in .env.example, so anyone can read it.
+const publishedEncryptionKey = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+
+// checkSecrets refuses the values from .env.example. They are public: with the
+// JWT secret anyone can sign a login token for any user.
+func (c Config) checkSecrets() error {
+	const hint = "run ./scripts/setup.sh to generate a new one"
+	if strings.HasPrefix(c.JWTSecret, "change-me") || len(c.JWTSecret) < 32 {
+		return fmt.Errorf("JWT_SECRET is a placeholder or shorter than 32 characters; %s", hint)
+	}
+	if strings.EqualFold(c.EncryptionKey, publishedEncryptionKey) {
+		return fmt.Errorf("ENCRYPTION_KEY is the published example value; %s", hint)
+	}
+	if strings.HasPrefix(c.AgentToken, "change-me") {
+		return fmt.Errorf("AGENT_TOKEN is a placeholder; %s", hint)
+	}
+	return nil
+}
+
 func (c Config) PostgresDSN() string {
-	return fmt.Sprintf(
-		"postgres://%s:%s@%s:%d/%s?sslmode=%s",
-		c.PostgresUser,
-		c.PostgresPassword,
-		c.PostgresHost,
-		c.PostgresPort,
-		c.PostgresDB,
-		c.PostgresSSLMode,
-	)
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(c.PostgresUser, c.PostgresPassword),
+		Host:     net.JoinHostPort(c.PostgresHost, strconv.Itoa(c.PostgresPort)),
+		Path:     "/" + c.PostgresDB,
+		RawQuery: url.Values{"sslmode": {c.PostgresSSLMode}}.Encode(),
+	}
+	return u.String()
 }
 
 func (c Config) RedisAddr() string {
@@ -185,11 +211,9 @@ func (c Config) RedisAddr() string {
 }
 
 func (c Config) RabbitMQURL() string {
-	vhost := c.RabbitMQVHost
-	if vhost == "" {
-		vhost = "/"
-	}
-	return fmt.Sprintf("amqp://%s:%s@%s:%d%s", c.RabbitMQUser, c.RabbitMQPassword, c.RabbitMQHost, c.RabbitMQPort, vhost)
+	user := url.UserPassword(c.RabbitMQUser, c.RabbitMQPassword)
+	host := net.JoinHostPort(c.RabbitMQHost, strconv.Itoa(c.RabbitMQPort))
+	return "amqp://" + user.String() + "@" + host + "/" + url.PathEscape(strings.TrimPrefix(c.RabbitMQVHost, "/"))
 }
 
 func getenv(key, fallback string) string {

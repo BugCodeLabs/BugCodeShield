@@ -4,9 +4,10 @@ import type { Redis } from "ioredis";
 import type { AgentConfig } from "../config.js";
 import { createLLM } from "../llm.js";
 import { publishEvent } from "../events.js";
-import { initBaseline, runTool, type ToolContext } from "../tools/index.js";
+import { initBaseline, workspaceDiff } from "../baseline.js";
+import { runTool, type ToolContext } from "../tools/index.js";
 import type { JobRequest } from "../schemas.js";
-import { evaluateVerification, workspaceDiff } from "../verify.js";
+import { evaluateVerification } from "../verify.js";
 import { runLoop } from "./loop.js";
 
 const cancelled = new Set<string>();
@@ -104,15 +105,6 @@ export async function runRemediate(cfg: AgentConfig, redis: Redis, req: JobReque
     await setState(redis, req.job_id, "VERIFYING", "Rescanning the sandbox and inspecting the diff");
     const scanner = await runTool("run_scanner", ctx, { scanner: req.finding.scanner });
     const diff = workspaceDiff(req.workspace);
-    let report: unknown = null;
-    const preview = scanner.data.report_preview;
-    if (typeof preview === "string" && preview) {
-      try {
-        report = JSON.parse(preview);
-      } catch {
-        report = preview;
-      }
-    }
     verification = evaluateVerification({
       finding: req.finding,
       diff,
@@ -120,7 +112,7 @@ export async function runRemediate(cfg: AgentConfig, redis: Redis, req: JobReque
       afterBuild: afterBuild.data,
       baselineTests: baselineTests.data,
       afterTests: afterTests.data,
-      scannerReport: report,
+      scannerReport: scanner.report ?? null,
       scannerOk: scanner.ok,
     });
 

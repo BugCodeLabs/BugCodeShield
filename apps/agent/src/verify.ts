@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import type { Finding } from "./schemas.js";
 
 export type Verification = {
@@ -93,12 +91,6 @@ function status(
   }
   notes.push(`${label} failed after the patch.`);
   return false;
-}
-
-export function workspaceDiff(root: string): string {
-  if (!fs.existsSync(path.join(root, ".git"))) return "";
-  const result = spawnSync("git", ["-C", root, "diff", "--unified=3"], { encoding: "utf8" });
-  return (result.stdout || "").slice(0, 200_000);
 }
 
 function changedFiles(diff: string): string[] {

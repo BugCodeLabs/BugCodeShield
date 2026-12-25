@@ -117,7 +117,15 @@ func (r *Runner) Run(ctx context.Context, scanner, scanID, hostSrc, hostOut, loc
 	dockerArgs = append(dockerArgs, image)
 	dockerArgs = append(dockerArgs, args...)
 
+	// A worker that was killed can leave the container behind under this name.
+	removeContainer(name)
 	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
+	// Killing the docker CLI alone leaves the container running.
+	cmd.Cancel = func() error {
+		removeContainer(name)
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = 10 * time.Second
 	combined, err := cmd.CombinedOutput()
 	res := RunResult{Scanner: scanner, Err: err, Log: sanitizeScannerLog(string(combined))}
 	if cmd.ProcessState != nil {
@@ -145,9 +153,15 @@ func (r *Runner) Run(ctx context.Context, scanner, scanID, hostSrc, hostOut, loc
 		res.Err = nil
 	}
 	if res.Err != nil && len(res.Output) == 0 && err != nil {
-		res.Err = fmt.Errorf("%s failed: %w: %s", scanner, err, truncateTail(string(combined), 800))
+		res.Err = fmt.Errorf("%s failed: %w: %s", scanner, err, truncateTail(res.Log, 800))
 	}
 	return res
+}
+
+func removeContainer(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
 }
 
 func ensureImage(ctx context.Context, image string) {
@@ -232,6 +246,11 @@ func skipDirVolumeArgs(hostSrc string) []string {
 	}
 	args := make([]string, 0, len(dirs)*2)
 	for _, rel := range dirs {
+		// Folder names come from the scanned project; a colon would turn this
+		// anonymous volume into a bind mount.
+		if strings.Contains(rel, ":") {
+			continue
+		}
 		args = append(args, "-v", path.Join("/src", rel))
 	}
 	return args

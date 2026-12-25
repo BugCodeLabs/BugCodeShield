@@ -97,6 +97,7 @@ func main() {
 		HostSources:   cfg.ScanHostSources,
 	}, agent.Config{
 		AgentURL:      cfg.AgentURL,
+		AgentToken:    cfg.AgentToken,
 		Workspace:     cfg.AgentWorkspace,
 		HostWorkspace: cfg.AgentHostWorkspace,
 		OllamaBaseURL: cfg.OllamaBaseURL,

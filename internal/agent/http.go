@@ -34,6 +34,8 @@ func (s *Service) Explain(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Could not prepare an isolated workspace for Ask AI")
 		return
 	}
+	// The copy of the source is only needed while the agent reads it.
+	defer s.removeWorkspace(job.ID)
 	payload, err := s.payload(job.ID, joinWorkspace(s.workspace, job.ID), mat.HostWorkspace, f, mat.Scanners, userID)
 	if err != nil {
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
@@ -111,6 +113,10 @@ func (s *Service) Chat(w http.ResponseWriter, r *http.Request) {
 	workspace := ""
 	hostWS := ""
 	if jobID != "" {
+		if !httputil.ValidID(jobID) {
+			httputil.Error(w, http.StatusBadRequest, "validation", "job_id is not valid")
+			return
+		}
 		job, loadErr := s.loadJob(r.Context(), userID, jobID)
 		if loadErr != nil {
 			writeJobErr(w, loadErr)
@@ -129,6 +135,7 @@ func (s *Service) Chat(w http.ResponseWriter, r *http.Request) {
 			httputil.Error(w, http.StatusInternalServerError, "internal", "Could not prepare an isolated workspace for Ask AI")
 			return
 		}
+		defer s.removeWorkspace(job.ID)
 		jobID = job.ID
 		workspace = joinWorkspace(s.workspace, job.ID)
 		hostWS = mat.HostWorkspace

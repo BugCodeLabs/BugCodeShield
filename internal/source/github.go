@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 )
 
 var githubAPIBase = "https://api.github.com"
+
+var errGitHubRateLimit = errors.New("GitHub's request limit is used up for now. Wait up to an hour, or add a GitHub token in Settings for a higher limit")
 
 func verifyGitHubRepo(ctx context.Context, repo, ref, token string) (commitSHA string, err error) {
 	repo = NormalizeGitHubRepo(repo)
@@ -29,6 +32,8 @@ func verifyGitHubRepo(ctx context.Context, repo, ref, token string) (commitSHA s
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return "", fmt.Errorf("GitHub repository not found, or it is private. Add a GitHub token in Settings")
+	case http.StatusTooManyRequests:
+		return "", errGitHubRateLimit
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", fmt.Errorf("GitHub rejected access. Check the token and repository permissions")
 	default:
@@ -42,6 +47,9 @@ func verifyGitHubRepo(ctx context.Context, repo, ref, token string) (commitSHA s
 	}
 	if status == http.StatusNotFound {
 		return "", fmt.Errorf("repository found, but branch or ref %q was not found", ref)
+	}
+	if status == http.StatusTooManyRequests {
+		return "", errGitHubRateLimit
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return "", fmt.Errorf("GitHub rejected access while checking branch %s", ref)
@@ -74,5 +82,9 @@ func githubGET(ctx context.Context, client *http.Client, rawURL, token string) (
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// GitHub reports an exhausted limit as 403, the same as a refused token.
+	if resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		return http.StatusTooManyRequests, body, nil
+	}
 	return resp.StatusCode, body, nil
 }

@@ -3,6 +3,7 @@ package source
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +36,11 @@ func SafeExtractZip(r io.ReaderAt, size int64, dest string) (fileCount int, err 
 	return extractZipFiles(zr.File, dest)
 }
 
-func extractZipFiles(files []*zip.File, dest string) (fileCount int, err error) {
+func extractZipFiles(files []*zip.File, dest string) (int, error) {
+	return extractWithLimit(files, dest, MaxUncompressedBytes)
+}
+
+func extractWithLimit(files []*zip.File, dest string, maxUncompressed int64) (fileCount int, err error) {
 	if len(files) > MaxFileCount {
 		return 0, fmt.Errorf("%w: too many files in archive", httputil.ErrValidation)
 	}
@@ -58,10 +63,6 @@ func extractZipFiles(files []*zip.File, dest string) (fileCount int, err error) 
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		uncompressed += int64(f.UncompressedSize64)
-		if uncompressed > MaxUncompressedBytes {
-			return 0, fmt.Errorf("%w: uncompressed archive too large", httputil.ErrValidation)
-		}
 		target, err := safeJoin(root, name)
 		if err != nil {
 			return 0, err
@@ -69,9 +70,13 @@ func extractZipFiles(files []*zip.File, dest string) (fileCount int, err error) 
 		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 			return 0, err
 		}
-		if err := extractFile(f, target); err != nil {
+		// Count what is really written. The size in the ZIP header is
+		// supplied by whoever made the archive.
+		written, err := extractFile(f, target, maxUncompressed-uncompressed)
+		if err != nil {
 			return 0, err
 		}
+		uncompressed += written
 		fileCount++
 	}
 	if fileCount == 0 {
@@ -153,17 +158,23 @@ func safeJoin(root, name string) (string, error) {
 	return cleaned, nil
 }
 
-func extractFile(f *zip.File, target string) error {
+func extractFile(f *zip.File, target string, remaining int64) (int64, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("%w: unreadable file in archive", httputil.ErrValidation)
 	}
 	defer rc.Close()
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer out.Close()
-	_, err = io.Copy(out, io.LimitReader(rc, MaxUncompressedBytes))
-	return err
+	n, err := io.Copy(out, io.LimitReader(rc, remaining+1))
+	if n > remaining {
+		return n, fmt.Errorf("%w: uncompressed archive too large", httputil.ErrValidation)
+	}
+	if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrChecksum) {
+		return n, fmt.Errorf("%w: corrupt file in archive", httputil.ErrValidation)
+	}
+	return n, err
 }

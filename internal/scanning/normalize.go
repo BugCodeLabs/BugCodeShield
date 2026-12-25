@@ -2,6 +2,7 @@ package scanning
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -85,6 +86,10 @@ func ParseSemgrep(scanID, projectID string, raw []byte) []finding.Finding {
 			Title:       item.Title,
 			Description: item.Description,
 		})
+		// Semgrep reports the whole source line, secret included.
+		if item.Category == finding.CategorySecretLeak {
+			item.Snippet = ptr(redactSecretLine(trimSnippet(r.Extra.Lines)))
+		}
 		if cwe != "" {
 			item.CWE = ptr(cwe)
 		}
@@ -552,6 +557,18 @@ func trimSnippet(s string) string {
 		return s[:4000]
 	}
 	return s
+}
+
+// secretLike matches quoted values and long unquoted tokens.
+var secretLike = regexp.MustCompile("\"[^\"\\n]+\"|'[^'\\n]+'|`[^`\\n]+`|[A-Za-z0-9_+/.-]{16,}")
+
+func redactSecretLine(line string) string {
+	return secretLike.ReplaceAllStringFunc(line, func(m string) string {
+		if q := m[:1]; strings.ContainsAny(q, "\"'`") {
+			return q + redactSecret(m[1:len(m)-1]) + q
+		}
+		return redactSecret(m)
+	})
 }
 
 func redactSecret(secret string) string {

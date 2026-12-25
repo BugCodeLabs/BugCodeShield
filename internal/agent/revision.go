@@ -4,32 +4,63 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
+
+	"bugcode-shield/internal/source"
 )
 
-func SourceRevision(originPath string) string {
-	if originPath == "" {
+// SourceRevision identifies the scanned contents of a folder. It hashes file
+// contents, not the git HEAD or modification times: HEAD misses uncommitted
+// edits, and two quick writes can share a timestamp. It returns "" when the
+// folder cannot be read in full.
+func SourceRevision(root string) string {
+	if root == "" {
 		return ""
 	}
-	cmd := exec.Command("git", "-C", originPath, "rev-parse", "HEAD")
-	out, err := cmd.Output()
-	if err == nil {
-		sha := strings.TrimSpace(string(out))
-		if sha != "" {
-			return "git:" + sha
-		}
-	}
 	sum := sha256.New()
-	_ = filepath.Walk(originPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel != "." && source.ShouldSkipPath(rel) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		rel, _ := filepath.Rel(originPath, path)
-		fmt.Fprintf(sum, "%s:%d:%d\n", rel, info.Size(), info.ModTime().UnixNano())
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		// An unreadable file is recorded as such; copyTree skips it too.
+		digest := "unreadable"
+		if h, err := hashFile(path); err == nil {
+			digest = h
+		}
+		fmt.Fprintf(sum, "%q %s\n", filepath.ToSlash(rel), digest)
 		return nil
 	})
-	return "tree:" + hex.EncodeToString(sum.Sum(nil))[:16]
+	if err != nil {
+		return ""
+	}
+	return "sha256:" + hex.EncodeToString(sum.Sum(nil))
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

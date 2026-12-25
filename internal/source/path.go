@@ -12,6 +12,13 @@ var blockedRoots = []string{
 	"/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/var/run", "/run",
 }
 
+// privateHomeDirs hold credentials and personal data. Scanning one would show
+// its contents as findings to whoever is signed in.
+var privateHomeDirs = map[string]struct{}{
+	".ssh": {}, ".gnupg": {}, ".aws": {}, ".azure": {}, ".kube": {}, ".docker": {}, ".config": {},
+	".local": {}, ".password-store": {}, ".mozilla": {}, ".thunderbird": {}, ".pki": {},
+}
+
 type Paths struct {
 	HostHome      string
 	ContainerHome string
@@ -35,15 +42,12 @@ func (p Paths) Resolve(raw string) (hostPath, viewPath string, err error) {
 		return "", "", fmt.Errorf("that folder cannot be scanned")
 	}
 
-	viewPath = hostPath
-	if p.HostHome != "" && p.ContainerHome != "" && p.HostHome != p.ContainerHome && under(hostPath, p.HostHome) {
-		rel, _ := filepath.Rel(p.HostHome, hostPath)
-		viewPath = filepath.Join(p.ContainerHome, rel)
+	// Scanners mount this path with `docker run -v host:container`, where a
+	// colon would change the meaning of the argument.
+	if strings.Contains(hostPath, ":") {
+		return "", "", fmt.Errorf("folder path must not contain a colon")
 	}
-	if p.HostSources != "" && p.SourcesDir != "" && p.HostSources != p.SourcesDir && under(hostPath, p.HostSources) {
-		rel, _ := filepath.Rel(p.HostSources, hostPath)
-		viewPath = filepath.Join(p.SourcesDir, rel)
-	}
+	viewPath = p.ToView(hostPath)
 
 	if !p.allowed(hostPath) {
 		home := p.HostHome
@@ -51,6 +55,10 @@ func (p Paths) Resolve(raw string) (hostPath, viewPath string, err error) {
 			home = "your home directory"
 		}
 		return "", "", fmt.Errorf("folder must be inside %s", home)
+	}
+
+	if err := p.checkPrivate(hostPath); err != nil {
+		return "", "", err
 	}
 
 	info, err := os.Stat(viewPath)
@@ -64,17 +72,52 @@ func (p Paths) Resolve(raw string) (hostPath, viewPath string, err error) {
 		return "", "", fmt.Errorf("path is not a folder")
 	}
 
-	if resolved, resErr := filepath.EvalSymlinks(viewPath); resErr == nil {
-		resolvedHost := resolved
-		if p.HostHome != "" && p.ContainerHome != "" && under(resolved, p.ContainerHome) {
-			rel, _ := filepath.Rel(p.ContainerHome, resolved)
-			resolvedHost = filepath.Join(p.HostHome, rel)
-		}
-		if blocked(resolvedHost) || !p.allowed(resolvedHost) {
-			return "", "", fmt.Errorf("folder resolves outside the allowed scan area")
-		}
+	resolved, err := filepath.EvalSymlinks(viewPath)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot read folder %s", hostPath)
+	}
+	resolvedHost := p.toHost(resolved)
+	if blocked(resolvedHost) || !p.allowed(resolvedHost) {
+		return "", "", fmt.Errorf("folder resolves outside the allowed scan area")
+	}
+	if err := p.checkPrivate(resolvedHost); err != nil {
+		return "", "", err
 	}
 	return hostPath, viewPath, nil
+}
+
+func (p Paths) checkPrivate(hostPath string) error {
+	if p.HostHome == "" || !under(hostPath, p.HostHome) {
+		return nil
+	}
+	rel, err := filepath.Rel(p.HostHome, hostPath)
+	if err != nil {
+		return fmt.Errorf("invalid path")
+	}
+	if rel == "." {
+		return fmt.Errorf("choose a project folder inside %s, not the whole home directory", p.HostHome)
+	}
+	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	if _, private := privateHomeDirs[strings.ToLower(first)]; private {
+		return fmt.Errorf("%s holds private data and cannot be scanned", first)
+	}
+	return nil
+}
+
+// ToView maps a host path to where this process can read it.
+func (p Paths) ToView(hostPath string) string {
+	hostPath = filepath.Clean(hostPath)
+	if p.HostSources != "" && p.SourcesDir != "" && under(hostPath, p.HostSources) {
+		if rel, err := filepath.Rel(p.HostSources, hostPath); err == nil {
+			return filepath.Join(p.SourcesDir, rel)
+		}
+	}
+	if p.HostHome != "" && p.ContainerHome != "" && under(hostPath, p.HostHome) {
+		if rel, err := filepath.Rel(p.HostHome, hostPath); err == nil {
+			return filepath.Join(p.ContainerHome, rel)
+		}
+	}
+	return hostPath
 }
 
 func (p Paths) allowed(hostPath string) bool {
@@ -118,6 +161,11 @@ type FolderMatch struct {
 
 func (p Paths) toHost(viewPath string) string {
 	viewPath = filepath.Clean(viewPath)
+	if p.HostSources != "" && p.SourcesDir != "" && under(viewPath, p.SourcesDir) {
+		if rel, err := filepath.Rel(p.SourcesDir, viewPath); err == nil {
+			return filepath.Join(p.HostSources, rel)
+		}
+	}
 	if p.HostHome != "" && p.ContainerHome != "" && p.HostHome != p.ContainerHome && under(viewPath, p.ContainerHome) {
 		rel, err := filepath.Rel(p.ContainerHome, viewPath)
 		if err == nil {

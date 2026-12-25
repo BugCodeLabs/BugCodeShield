@@ -2,6 +2,7 @@ package org
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -67,8 +69,8 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if len(name) < 2 {
-		httputil.Error(w, http.StatusBadRequest, "validation", "Organization name is required")
+	if len(name) < 2 || len(name) > 100 {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Organization name must be 2 to 100 characters")
 		return
 	}
 	userID := auth.UserID(r.Context())
@@ -79,12 +81,17 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	slug := strings.ToLower(strings.ReplaceAll(name, " ", "-")) + "-" + userID[:8]
+	slug := auth.Slugify(name) + "-" + userID[:8]
 	var o Organization
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO organizations (name, slug) VALUES ($1, $2)
 		RETURNING id::text, name, slug, created_at
 	`, name, slug).Scan(&o.ID, &o.Name, &o.Slug, &o.CreatedAt); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			httputil.Error(w, http.StatusConflict, "conflict", "You already have an organization with that name")
+			return
+		}
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
 		return
 	}

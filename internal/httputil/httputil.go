@@ -4,7 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
+
+const maxJSONBody = 1 << 20
 
 type ErrorBody struct {
 	Error string `json:"error"`
@@ -30,10 +36,43 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 }
 
 func Decode(r *http.Request, dest any) error {
-	defer r.Body.Close()
-	dec := json.NewDecoder(r.Body)
+	body := http.MaxBytesReader(nil, r.Body, maxJSONBody)
+	defer body.Close()
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
 	return dec.Decode(dest)
+}
+
+func ValidID(id string) bool {
+	return len(id) == 36 && uuid.Validate(id) == nil
+}
+
+// RequireValidIDs answers 404 when an ID in the route is not a UUID, before it
+// reaches a query and fails there as a server error.
+func RequireValidIDs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rc := chi.RouteContext(r.Context()); rc != nil {
+			for i, key := range rc.URLParams.Keys {
+				if strings.HasSuffix(key, "ID") && !ValidID(rc.URLParams.Values[i]) {
+					WriteAppError(w, ErrNotFound)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func WriteAppError(w http.ResponseWriter, err error) {

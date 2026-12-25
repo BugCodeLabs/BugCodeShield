@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -32,13 +34,33 @@ type Service struct {
 	pool   *pgxpool.Pool
 	secret []byte
 	ttl    time.Duration
+
+	logins    *attemptLimiter
+	registers *attemptLimiter
 }
+
+const (
+	minPasswordBytes = 8
+	maxPasswordBytes = 72 // bcrypt rejects anything longer
+	maxEmailBytes    = 254
+	maxNameBytes     = 100
+)
+
+// dummyHash is compared when an account does not exist, so response time does
+// not reveal which emails are registered.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("no such account"), bcrypt.DefaultCost)
 
 func New(pool *pgxpool.Pool, secret string, ttl time.Duration) *Service {
 	if ttl == 0 {
 		ttl = 24 * time.Hour
 	}
-	return &Service{pool: pool, secret: []byte(secret), ttl: ttl}
+	return &Service{
+		pool:      pool,
+		secret:    []byte(secret),
+		ttl:       ttl,
+		logins:    newAttemptLimiter(10, 15*time.Minute),
+		registers: newAttemptLimiter(20, 15*time.Minute),
+	}
 }
 
 type registerRequest struct {
@@ -71,16 +93,24 @@ func (s *Service) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	name := strings.TrimSpace(req.Name)
-	if email == "" || !strings.Contains(email, "@") {
+	if !validEmail(email) {
 		httputil.Error(w, http.StatusBadRequest, "validation", "A valid email is required")
 		return
 	}
-	if len(name) < 2 {
-		httputil.Error(w, http.StatusBadRequest, "validation", "Name must be at least 2 characters")
+	if len(name) < 2 || len(name) > maxNameBytes {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Name must be 2 to 100 characters")
 		return
 	}
-	if len(req.Password) < 8 {
+	if len(req.Password) < minPasswordBytes {
 		httputil.Error(w, http.StatusBadRequest, "validation", "Password must be at least 8 characters")
+		return
+	}
+	if len(req.Password) > maxPasswordBytes {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Password must be at most 72 bytes")
+		return
+	}
+	if !s.registers.take(clientIP(r)) {
+		tooManyAttempts(w)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -104,7 +134,8 @@ func (s *Service) Register(w http.ResponseWriter, r *http.Request) {
 		RETURNING id::text, email, name, created_at
 	`, email, name, string(hash)).Scan(&user.ID, &user.Email, &user.Name, &user.CreatedAt)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			httputil.Error(w, http.StatusConflict, "conflict", "An account with that email already exists")
 			return
 		}
@@ -113,7 +144,7 @@ func (s *Service) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	orgName := name + "'s workspace"
-	slug := slugify(name) + "-" + user.ID[:8]
+	slug := Slugify(name) + "-" + user.ID[:8]
 	var orgID string
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO organizations (name, slug) VALUES ($1, $2) RETURNING id::text
@@ -147,6 +178,15 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if len(email) > maxEmailBytes {
+		httputil.Error(w, http.StatusUnauthorized, "unauthorized", "Invalid email or password")
+		return
+	}
+	attemptKey := clientIP(r) + "|" + email
+	if !s.logins.take(attemptKey) {
+		tooManyAttempts(w)
+		return
+	}
 	var user User
 	var hash string
 	err := s.pool.QueryRow(r.Context(), `
@@ -154,6 +194,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	`, email).Scan(&user.ID, &user.Email, &user.Name, &user.CreatedAt, &hash)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
 			httputil.Error(w, http.StatusUnauthorized, "unauthorized", "Invalid email or password")
 			return
 		}
@@ -164,6 +205,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusUnauthorized, "unauthorized", "Invalid email or password")
 		return
 	}
+	s.logins.clear(attemptKey)
 	token, err := s.sign(user.ID)
 	if err != nil {
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
@@ -191,8 +233,8 @@ func (s *Service) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if len(name) < 2 {
-		httputil.Error(w, http.StatusBadRequest, "validation", "Name must be at least 2 characters")
+	if len(name) < 2 || len(name) > maxNameBytes {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Name must be 2 to 100 characters")
 		return
 	}
 	userID := UserID(r.Context())
@@ -266,7 +308,7 @@ func (s *Service) parse(token string) (string, error) {
 			return nil, fmt.Errorf("unexpected signing method")
 		}
 		return s.secret, nil
-	})
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 	if err != nil || !parsed.Valid {
 		return "", httputil.ErrUnauthorized
 	}
@@ -281,7 +323,21 @@ func (s *Service) parse(token string) (string, error) {
 	return sub, nil
 }
 
-func slugify(v string) string {
+func validEmail(email string) bool {
+	if len(email) > maxEmailBytes {
+		return false
+	}
+	addr, err := mail.ParseAddress(email)
+	return err == nil && addr.Address == email
+}
+
+func tooManyAttempts(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "900")
+	httputil.Error(w, http.StatusTooManyRequests, "rate_limited", "Too many attempts. Wait a few minutes and try again")
+}
+
+// Slugify reduces a name to lowercase ASCII letters, digits, and dashes.
+func Slugify(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	var b strings.Builder
 	for _, r := range v {

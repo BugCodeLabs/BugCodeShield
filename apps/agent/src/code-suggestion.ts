@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { safeJoin } from "./paths.js";
 
 export type SuggestionFinding = {
   title?: string;
@@ -25,10 +26,10 @@ export function suggestFromWorkspace(workspace: string, finding: SuggestionFindi
   if (!filePath) {
     return suggestFromSourceLines(workspace, finding);
   }
-  const abs = path.join(workspace, filePath);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+  if (!exists(workspace, filePath)) {
     return suggestFromSourceLines(workspace, finding);
   }
+  const abs = safeJoin(workspace, filePath);
   const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
   const pkg = packageName(finding);
   const nextVersion = targetVersion(finding);
@@ -109,7 +110,7 @@ function swapName(rel: string, name: string): string {
 
 function exists(workspace: string, rel: string): boolean {
   try {
-    return fs.statSync(path.join(workspace, rel)).isFile();
+    return fs.statSync(safeJoin(workspace, rel)).isFile();
   } catch {
     return false;
   }
@@ -172,10 +173,10 @@ function suggestFromSourceLines(workspace: string, finding: SuggestionFinding): 
   if (!rel || !finding.start_line) {
     return null;
   }
-  const abs = path.join(workspace, rel);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+  if (!exists(workspace, rel)) {
     return null;
   }
+  const abs = safeJoin(workspace, rel);
   const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
   const start = Math.max(1, finding.start_line);
   const end = Math.max(start, finding.end_line || start);

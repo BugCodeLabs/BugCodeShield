@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type { AgentConfig } from "./config.js";
 
 export type ExecResult = {
@@ -47,9 +48,12 @@ export async function runSandbox(
   if (!cfg.hostDocker) {
     return runLocal(argv, hostWorkspace, timeoutMs);
   }
+  const name = `bugcodeshield-agent-${randomUUID()}`;
   const dockerArgs = [
     "run",
     "--rm",
+    "--name",
+    name,
     "--network",
     "none",
     "--memory",
@@ -64,6 +68,9 @@ export async function runSandbox(
     "no-new-privileges",
     "--user",
     "65532:65532",
+    // The sandbox user has no home folder; Go and npm need one for their caches.
+    "-e",
+    "HOME=/tmp",
     "--tmpfs",
     "/tmp:rw,exec,nosuid,size=512m",
     "-v",
@@ -73,7 +80,7 @@ export async function runSandbox(
     cfg.sandboxImage,
     ...argv,
   ];
-  return runCommand("docker", dockerArgs, timeoutMs, {});
+  return runCommand("docker", dockerArgs, timeoutMs, { container: name });
 }
 
 async function runLocal(argv: string[], cwd: string, timeoutMs: number): Promise<ExecResult> {
@@ -87,7 +94,7 @@ function runCommand(
   command: string,
   args: string[],
   timeoutMs: number,
-  opts: { cwd?: string },
+  opts: { cwd?: string; container?: string },
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
@@ -99,6 +106,8 @@ function runCommand(
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
+      // Killing the docker CLI alone leaves the container running.
+      if (opts.container) spawn("docker", ["rm", "-f", opts.container], { stdio: "ignore" }).on("error", () => undefined);
       child.kill("SIGKILL");
     }, timeoutMs);
     child.stdout.on("data", (chunk) => {
@@ -127,37 +136,47 @@ function runCommand(
   });
 }
 
+const SCANNERS: Record<string, { image: string; args: string[] }> = {
+  semgrep: {
+    image: "semgrep/semgrep:1.97.0",
+    args: ["semgrep", "scan", "--metrics", "off", "--disable-version-check", "--config", "p/default", "--json", "--output", "/out/semgrep.json", "/src"],
+  },
+  gitleaks: {
+    image: "zricethezav/gitleaks:v8.21.2",
+    args: ["detect", "--source", "/src", "--no-git", "--report-format", "json", "--report-path", "/out/gitleaks.json"],
+  },
+  trivy: {
+    image: "aquasec/trivy:0.58.1",
+    args: ["fs", "--cache-dir", "/tmp/trivy", "--scanners", "vuln,secret", "--quiet", "--format", "json", "--output", "/out/trivy.json", "/src"],
+  },
+};
+
+export function isAgentScanner(scanner: string): boolean {
+  return Object.hasOwn(SCANNERS, scanner);
+}
+
 export async function runScannerDocker(
+  cfg: AgentConfig,
   scanner: string,
   hostWorkspace: string,
   hostOut: string,
   timeoutMs: number,
 ): Promise<ExecResult> {
-  const images: Record<string, { image: string; args: string[] }> = {
-    semgrep: {
-      image: "semgrep/semgrep:1.97.0",
-      args: ["semgrep", "scan", "--metrics", "off", "--disable-version-check", "--config", "p/default", "--json", "--output", "/out/semgrep.json", "/src"],
-    },
-    gitleaks: {
-      image: "zricethezav/gitleaks:v8.21.2",
-      args: ["detect", "--source", "/src", "--no-git", "--report-format", "json", "--report-path", "/out/gitleaks.json"],
-    },
-    trivy: {
-      image: "aquasec/trivy:0.58.1",
-      args: ["fs", "--scanners", "vuln,secret", "--quiet", "--format", "json", "--output", "/out/trivy.json", "/src"],
-    },
-  };
-  const spec = images[scanner];
-  if (!spec) {
-    return { ok: false, code: 1, stdout: "", stderr: `scanner ${scanner} is not allowlisted for agent verification`, timed_out: false };
-  }
+  const spec = SCANNERS[scanner];
+  const name = `bugcodeshield-agent-${randomUUID()}`;
   return runCommand(
     "docker",
     [
       "run",
       "--rm",
+      "--name",
+      name,
+      // Semgrep downloads its rules and Trivy its database. Scanners read the
+      // project but never run it, unlike build and test commands.
       "--network",
-      "none",
+      cfg.scannerNetwork,
+      "--tmpfs",
+      "/tmp:rw,exec,nosuid,size=2g",
       "--memory",
       "1536m",
       "--cpus",
@@ -176,6 +195,6 @@ export async function runScannerDocker(
       ...spec.args,
     ],
     timeoutMs,
-    {},
+    { container: name },
   );
 }

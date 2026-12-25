@@ -1,8 +1,11 @@
 package scanning
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"bugcode-shield/internal/finding"
 )
 
 func TestRedactSecretNeverShowsFullValue(t *testing.T) {
@@ -165,5 +168,26 @@ func TestExtractJSON(t *testing.T) {
 	got := extractJSON([]byte("banner\n[{\"a\":1}]\nleaks found: 1"))
 	if string(got) != `[{"a":1}]` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseSemgrepRedactsSecrets(t *testing.T) {
+	for line, secret := range map[string]string{
+		`const stripeKey = "sk_live_ExampleExample0001";`: "sk_live_ExampleExample0001",
+		`GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz`:     "ghp_abcdefghijklmnopqrstuvwxyz",
+		`password: 'hunter2!'`:                            "hunter2!",
+	} {
+		raw, _ := json.Marshal(map[string]any{"results": []any{map[string]any{
+			"check_id": "generic.secrets.security.detected-token",
+			"path":     "/src/a.js",
+			"extra":    map[string]any{"message": "Token detected", "severity": "ERROR", "lines": line},
+		}}})
+		items := ParseSemgrep("s", "p", raw)
+		if len(items) != 1 || items[0].Category != finding.CategorySecretLeak {
+			t.Fatalf("unexpected findings: %+v", items)
+		}
+		if got := *items[0].Snippet; strings.Contains(got, secret) || !strings.Contains(got, "***") {
+			t.Errorf("snippet still shows the secret: %s", got)
+		}
 	}
 }

@@ -1,37 +1,66 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// applyUnifiedDiff applies diff below root. Every file is checked and patched in
+// memory first, so a diff that does not fit leaves the folder untouched. os.Root
+// refuses paths and symlinks that lead out of the folder.
 func applyUnifiedDiff(root, diff string) error {
 	files, err := parseDiffFiles(diff)
 	if err != nil {
 		return err
 	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+
+	type pending struct {
+		path, content string
+		mode          fs.FileMode
+	}
+	writes := make([]pending, 0, len(files))
 	for _, file := range files {
-		if strings.Contains(file.path, "..") || filepath.IsAbs(file.path) {
+		name := filepath.FromSlash(file.path)
+		if !filepath.IsLocal(name) || file.path == "/dev/null" {
 			return fmt.Errorf("patch path is not allowed")
 		}
-		abs := filepath.Join(root, filepath.FromSlash(file.path))
-		if !strings.HasPrefix(abs, filepath.Clean(root)+string(os.PathSeparator)) && abs != filepath.Clean(root) {
-			return fmt.Errorf("patch path escapes the repository")
-		}
+		out := pending{path: name, mode: 0o644}
 		original := ""
-		if raw, err := os.ReadFile(abs); err == nil {
-			original = string(raw)
+		info, err := dir.Stat(name)
+		switch {
+		case err == nil && !info.Mode().IsRegular():
+			return fmt.Errorf("%s: not a regular file", file.path)
+		case err == nil:
+			raw, err := dir.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			original, out.mode = string(raw), info.Mode().Perm()
+		case !errors.Is(err, fs.ErrNotExist):
+			return err
 		}
-		patched, err := applyHunks(original, file.hunks)
+		out.content, err = applyHunks(original, file.hunks)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.path, err)
 		}
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			return err
+		writes = append(writes, out)
+	}
+	for _, w := range writes {
+		if parent := filepath.Dir(w.path); parent != "." {
+			if err := dir.MkdirAll(parent, 0o755); err != nil {
+				return err
+			}
 		}
-		if err := os.WriteFile(abs, []byte(patched), 0o644); err != nil {
+		if err := dir.WriteFile(w.path, []byte(w.content), w.mode); err != nil {
 			return err
 		}
 	}
@@ -96,13 +125,19 @@ func applyHunks(original string, hunks []diffHunk) (string, error) {
 		if start > len(src) {
 			return "", fmt.Errorf("hunk starts past end of file")
 		}
+		if start < cursor {
+			return "", fmt.Errorf("hunks overlap or are out of order")
+		}
 		out = append(out, src[cursor:start]...)
 		cursor = start
 		for _, line := range hunk.lines {
-			if strings.HasPrefix(line, " ") {
-				out = append(out, line[1:])
-				cursor++
-			} else if strings.HasPrefix(line, "-") {
+			if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "-") {
+				if cursor >= len(src) || src[cursor] != line[1:] {
+					return "", fmt.Errorf("patch does not match the file at line %d", cursor+1)
+				}
+				if line[0] == ' ' {
+					out = append(out, line[1:])
+				}
 				cursor++
 			} else if strings.HasPrefix(line, "+") {
 				out = append(out, line[1:])

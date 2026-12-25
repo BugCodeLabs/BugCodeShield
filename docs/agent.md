@@ -37,6 +37,7 @@ Defaults: temperature 0, 3 LLM retries, 20 agent steps.
 
 ```bash
 cd apps/agent && npm install && npm test
+export AGENT_TOKEN="$(sed -n 's/^AGENT_TOKEN=//p' ../../.env)" REDIS_PASSWORD="$(sed -n 's/^REDIS_PASSWORD=//p' ../../.env)"
 OLLAMA_BASE_URL=http://127.0.0.1:11434 npm run dev
 ```
 
@@ -45,7 +46,8 @@ Go unit tests: `go test ./internal/agent/`.
 ## Security restrictions
 
 - Path traversal and symlink escapes rejected
-- Sandbox: `--network none`, `--cap-drop ALL`, no Docker socket, uid 65532
+- Every route except `/health` requires `AGENT_TOKEN`
+- Build and test sandbox: `--network none`, `--cap-drop ALL`, no Docker socket, uid 65532
 - Allowlisted build/test/scanner commands only
 - One active remediation job per finding
 - Audit rows in `agent_audit_logs`
@@ -57,4 +59,5 @@ Go unit tests: `go test ./internal/agent/`.
 | --- | --- |
 | `ai_disabled` | `curl http://127.0.0.1:8088/health` and `ollama list` |
 | Model missing | `./scripts/ensure-ollama-model.sh` (pulls only if `mistral:latest` is not already installed) |
+| `unauthorized` | `AGENT_TOKEN` differs between the API and the agent. Run `./scripts/setup.sh`, then `./scripts/start.sh` |
 | Agent unhealthy | `docker compose logs agent` — Redis password, Docker socket |

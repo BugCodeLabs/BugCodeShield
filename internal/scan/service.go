@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,8 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	if len(scanners) == 0 {
 		scanners = []string{"semgrep", "trivy", "gitleaks"}
 	}
+	slices.Sort(scanners)
+	scanners = slices.Compact(scanners)
 	for _, name := range scanners {
 		if _, ok := allowedScanners[name]; !ok {
 			httputil.Error(w, http.StatusBadRequest, "validation", "Unsupported scanner: "+name)
@@ -157,6 +160,10 @@ func (s *Service) Cancel(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteAppError(w, err)
 		return
 	}
+	if _, err := s.orgs.RequireProjectAccess(r.Context(), auth.UserID(r.Context()), sc.ProjectID, true); err != nil {
+		httputil.WriteAppError(w, err)
+		return
+	}
 	if sc.Status == "COMPLETED" || sc.Status == "FAILED" || sc.Status == "CANCELLED" {
 		httputil.Error(w, http.StatusConflict, "conflict", "Scan is already finished")
 		return
@@ -216,7 +223,7 @@ func (s *Service) UpdateStatus(ctx context.Context, scanID, status string, errMs
 		    error_message=$3,
 		    started_at=CASE WHEN $2 IN ('PREPARING','RUNNING') AND started_at IS NULL THEN now() ELSE started_at END,
 		    finished_at=CASE WHEN $2 IN ('COMPLETED','FAILED','CANCELLED') THEN now() ELSE finished_at END
-		WHERE id=$1
+		WHERE id=$1 AND (status <> 'CANCELLED' OR $2 = 'CANCELLED')
 	`, scanID, status, errMsg)
 	if err != nil {
 		return err

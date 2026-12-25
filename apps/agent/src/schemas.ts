@@ -20,8 +20,10 @@ export const findingSchema = z.object({
   remediation: z.string().nullable().optional(),
 });
 
+export const jobIdSchema = z.uuid();
+
 export const jobRequestSchema = z.object({
-  job_id: z.string(),
+  job_id: jobIdSchema,
   workspace: z.string().min(1),
   host_workspace: z.string().min(1),
   finding: findingSchema,

@@ -12,12 +12,14 @@ import (
 
 type agentClient struct {
 	base   string
+	token  string
 	client *http.Client
 }
 
-func newAgentClient(base string) *agentClient {
+func newAgentClient(base, token string) *agentClient {
 	return &agentClient{
 		base:   trimSlash(base),
+		token:  token,
 		client: &http.Client{Timeout: 4 * time.Minute},
 	}
 }
@@ -72,6 +74,9 @@ func (c *agentClient) post(ctx context.Context, path string, payload map[string]
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	client := c.client
 	if timeout > 0 {
 		clone := *c.client

@@ -33,21 +33,22 @@ export function safeJoin(root: string, rel: string): string {
   if (joined !== base && !joined.startsWith(realBase)) {
     throw new PathError("path escapes the isolated workspace");
   }
-  if (fs.existsSync(joined)) {
-    const real = fs.realpathSync.native(joined);
-    if (real !== base && !real.startsWith(realBase)) {
-      throw new PathError("symbolic link escapes the isolated workspace");
-    }
-    return real;
+  // Resolve the deepest part that exists. lstat also sees a dangling symlink,
+  // which existsSync reports as missing even though a write would follow it.
+  let existing = joined;
+  while (existing !== base && !fs.lstatSync(existing, { throwIfNoEntry: false })) {
+    existing = path.dirname(existing);
   }
-  const parent = path.dirname(joined);
-  if (fs.existsSync(parent)) {
-    const realParent = fs.realpathSync.native(parent);
-    if (realParent !== base && !realParent.startsWith(realBase) && realParent !== base) {
-      throw new PathError("symbolic link escapes the isolated workspace");
-    }
+  let real: string;
+  try {
+    real = fs.realpathSync.native(existing);
+  } catch {
+    throw new PathError("symbolic link cannot be resolved");
   }
-  return joined;
+  if (real !== base && !real.startsWith(realBase)) {
+    throw new PathError("symbolic link escapes the isolated workspace");
+  }
+  return path.join(real, path.relative(existing, joined));
 }
 
 export function toRel(root: string, abs: string): string {

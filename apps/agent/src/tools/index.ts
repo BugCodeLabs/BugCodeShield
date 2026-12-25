@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import type { AgentConfig } from "../config.js";
+import { rollback, workspaceDiff } from "../baseline.js";
 import { PathError, safeJoin, toRel } from "../paths.js";
 import { shouldSkipRel } from "../skip.js";
 import {
@@ -16,9 +16,10 @@ import {
   type Finding,
 } from "../schemas.js";
 import { applyUnifiedDiff, parseUnifiedDiff } from "../patch.js";
-import { detectCommands, runSandbox, runScannerDocker } from "../sandbox.js";
+import { detectCommands, isAgentScanner, runSandbox, runScannerDocker } from "../sandbox.js";
 
-export type ToolResult = { ok: boolean; data: Record<string, unknown> };
+/** `report` is the full scanner report. It stays out of `data`, which goes to the model and the job log. */
+export type ToolResult = { ok: boolean; data: Record<string, unknown>; report?: unknown };
 
 export type ToolContext = {
   cfg: AgentConfig;
@@ -115,7 +116,7 @@ const registry: Record<string, ToolFn> = {
     const manifests = ["package.json", "go.mod", "requirements.txt", "pyproject.toml", "pom.xml", "Cargo.toml"];
     const found: Record<string, string> = {};
     for (const name of manifests) {
-      const file = path.join(dir, name);
+      const file = safeJoin(ctx.workspace, path.join(toRel(ctx.workspace, dir), name));
       if (fs.existsSync(file) && fs.statSync(file).isFile()) {
         found[name] = fs.readFileSync(file, "utf8").slice(0, 8000);
       }
@@ -184,26 +185,32 @@ const registry: Record<string, ToolFn> = {
   run_scanner: async (ctx, raw) => {
     const input = runScannerInput.parse(raw);
     const scanner = (input.scanner || ctx.finding.scanner || "semgrep").toLowerCase();
-    const outDir = path.join(path.dirname(ctx.hostWorkspace), "scan-out", scanner);
+    if (!isAgentScanner(scanner)) {
+      return { ok: false, data: { error: `scanner ${scanner} is not allowlisted for agent verification` } };
+    }
+    // The same folder has two names: ours, and the one the Docker host mounts.
+    const outDir = path.join(path.dirname(ctx.workspace), "scan-out", scanner);
+    const hostOut = path.join(path.dirname(ctx.hostWorkspace), "scan-out", scanner);
+    // Clear the last attempt, or a failed rescan would be judged on its report.
+    fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(outDir, { recursive: true });
-    const result = await runScannerDocker(scanner, ctx.hostWorkspace, outDir, 240_000);
+    fs.chmodSync(outDir, 0o777);
+    const result = await runScannerDocker(ctx.cfg, scanner, ctx.hostWorkspace, hostOut, 240_000);
     const report = readFirstJson(outDir);
     return {
-      ok: result.ok || Boolean(report),
+      ok: Boolean(report),
       data: { ...result, scanner, report_preview: report ? JSON.stringify(report).slice(0, 4000) : "" },
+      report,
     };
   },
   git_diff: async (ctx) => {
-    const diff = gitWorkspaceDiff(ctx.workspace);
+    const diff = workspaceDiff(ctx.workspace, 100_000);
     return { ok: true, data: { diff, empty: !diff.trim() } };
   },
   rollback_changes: async (ctx) => {
-    const git = path.join(ctx.workspace, ".git");
-    if (!fs.existsSync(git)) {
-      return { ok: false, data: { error: "no baseline commit in workspace" } };
+    if (!rollback(ctx.workspace)) {
+      return { ok: false, data: { error: "could not restore the baseline" } };
     }
-    spawnSync("git", ["-C", ctx.workspace, "reset", "--hard", "HEAD"], { encoding: "utf8" });
-    spawnSync("git", ["-C", ctx.workspace, "clean", "-fd"], { encoding: "utf8" });
     ctx.proposedDiff = undefined;
     return { ok: true, data: { rolled_back: true } };
   },
@@ -252,18 +259,4 @@ function readFirstJson(dir: string): unknown {
     }
   }
   return null;
-}
-
-function gitWorkspaceDiff(root: string): string {
-  if (!fs.existsSync(path.join(root, ".git"))) return "";
-  const result = spawnSync("git", ["-C", root, "diff", "--unified=3"], { encoding: "utf8" });
-  return (result.stdout || "").slice(0, 100_000);
-}
-
-export function initBaseline(workspace: string): void {
-  spawnSync("git", ["-C", workspace, "init", "-q"], { encoding: "utf8" });
-  spawnSync("git", ["-C", workspace, "config", "user.email", "agent@bugcodeshield.local"], { encoding: "utf8" });
-  spawnSync("git", ["-C", workspace, "config", "user.name", "BugCode Agent"], { encoding: "utf8" });
-  spawnSync("git", ["-C", workspace, "add", "-A"], { encoding: "utf8" });
-  spawnSync("git", ["-C", workspace, "commit", "-qm", "agent-baseline"], { encoding: "utf8" });
 }

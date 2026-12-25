@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -112,6 +113,14 @@ func (s *Service) Update(w http.ResponseWriter, r *http.Request) {
 	if req.OllamaBaseURL != nil {
 		current.ollamaBase = strings.TrimRight(strings.TrimSpace(*req.OllamaBaseURL), "/")
 	}
+	if err := ValidateBaseURL(current.baseURL); err != nil {
+		httputil.Error(w, http.StatusBadRequest, "validation", "OpenAI base URL "+err.Error())
+		return
+	}
+	if err := ValidateBaseURL(current.ollamaBase); err != nil {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Ollama base URL "+err.Error())
+		return
+	}
 	if req.OllamaModel != nil {
 		current.ollamaModel = strings.TrimSpace(*req.OllamaModel)
 	}
@@ -197,14 +206,16 @@ func (s *Service) view(ctx context.Context, userID string) (View, error) {
 		OllamaModel:   current.ollamaModel,
 		AIReady:       provider == "ollama" || len(current.openaiCipher) > 0,
 	}
+	// After ENCRYPTION_KEY is rotated the old values cannot be read. Show them as
+	// not set so the user can enter them again.
 	if github, err := s.decrypt(current.githubCipher); err != nil {
-		return View{}, err
+		slog.Warn("saved GitHub token cannot be decrypted", "user_id", userID)
 	} else if github != "" {
 		out.GitHubTokenSet = true
 		out.GitHubTokenHint = Hint(github)
 	}
 	if openai, err := s.decrypt(current.openaiCipher); err != nil {
-		return View{}, err
+		slog.Warn("saved OpenAI key cannot be decrypted", "user_id", userID)
 	} else if openai != "" {
 		out.OpenAIAPIKeySet = true
 		out.OpenAIAPIKeyHint = Hint(openai)

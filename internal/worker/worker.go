@@ -7,8 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -77,7 +77,8 @@ func (w *Worker) Handle(ctx context.Context, job queue.ScanJob) error {
 		}
 		return err
 	}
-	if status == "CANCELLED" {
+	// A job can be delivered twice, so a finished scan is not run again.
+	if status == "CANCELLED" || status == "COMPLETED" || status == "FAILED" {
 		return nil
 	}
 
@@ -110,7 +111,7 @@ func (w *Worker) Handle(ctx context.Context, job queue.ScanJob) error {
 			}
 			if info.IsDir() {
 				_ = os.Chmod(path, 0o755)
-			} else {
+			} else if info.Mode().IsRegular() {
 				_ = os.Chmod(path, 0o644)
 			}
 			return nil
@@ -146,6 +147,9 @@ func (w *Worker) Handle(ctx context.Context, job queue.ScanJob) error {
 		}
 		total += n
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if cancelled(ctx, w.pool, job.ScanID) || runCtx.Err() != nil {
 		return nil
 	}
@@ -158,6 +162,9 @@ func (w *Worker) Handle(ctx context.Context, job queue.ScanJob) error {
 			return w.fail(ctx, job.ScanID, err)
 		}
 		total += n
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	if cancelled(ctx, w.pool, job.ScanID) {
 		return nil
@@ -315,26 +322,16 @@ func (w *Worker) materializeSource(ctx context.Context, scanID, srcDir string) (
 			ref = *githubRef
 		}
 		repo := source.NormalizeGitHubRepo(*githubRepo)
-		url := "https://github.com/" + repo + ".git"
-		if len(token) > 0 {
-			plain, decErr := crypto.Decrypt(w.cfg.EncKey, token)
-			if decErr != nil {
-				return "", nil, "", false, "", fmt.Errorf("github token decrypt failed")
-			}
-			url = "https://x-access-token:" + string(plain) + "@github.com/" + repo + ".git"
+		plain, decErr := crypto.Decrypt(w.cfg.EncKey, token)
+		if decErr != nil {
+			return "", nil, "", false, "", fmt.Errorf("github token cannot be decrypted; connect the repository again")
 		}
 		w.log(ctx, scanID, "", "info", "Cloning github.com/"+repo+"@"+ref+" into an isolated scan workspace")
-		cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "--branch", ref, url, srcDir)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		out, cloneErr := cmd.CombinedOutput()
+		commit, cloneErr := source.CloneGitHub(ctx, repo, ref, string(plain), srcDir)
 		if cloneErr != nil {
 			w.logger.Error("github clone failed", "scan_id", scanID)
-			_ = out
-			return "", nil, "", false, "", fmt.Errorf("github clone failed")
+			return "", nil, "", false, "", cloneErr
 		}
-		shaCmd := exec.CommandContext(ctx, "git", "-C", srcDir, "rev-parse", "HEAD")
-		sha, _ := shaCmd.Output()
-		commit := strings.TrimSpace(string(sha))
 		if commit != "" {
 			_, _ = w.pool.Exec(ctx, `UPDATE project_sources SET commit_sha=$2 WHERE id=$1`, sourceID, commit)
 		}
@@ -347,6 +344,11 @@ func (w *Worker) materializeSource(ctx context.Context, scanID, srcDir string) (
 }
 
 func (w *Worker) fail(ctx context.Context, scanID string, err error) error {
+	// The worker is stopping. Returning the error puts the job back in the queue
+	// instead of recording a failure the user did not cause.
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	msg := safeErr(err)
 	_ = w.scans.UpdateStatus(ctx, scanID, "FAILED", &msg)
 	w.log(ctx, scanID, "", "error", msg)
@@ -398,12 +400,14 @@ func cancelled(ctx context.Context, pool *pgxpool.Pool, scanID string) bool {
 	return status == "CANCELLED"
 }
 
+var tokenInURL = regexp.MustCompile(`x-access-token:[^@\s]*@?`)
+
 func safeErr(err error) string {
 	if err == nil {
 		return "unknown error"
 	}
 	msg := err.Error()
-	msg = strings.ReplaceAll(msg, "x-access-token:", "x-access-token:[redacted]")
+	msg = tokenInURL.ReplaceAllString(msg, "x-access-token:[redacted]@")
 	if len(msg) > 400 {
 		return msg[:400]
 	}

@@ -20,7 +20,7 @@ Phase 1 is designed to start with:
 | `minio` | `bitnamilegacy/minio` (digest-pinned) | http://localhost:9001 console, localhost:9000 S3 | `minio:9000` S3 |
 | `sonarqube` | `sonarqube:26.11.0.134175-community` | http://localhost:9002 | `sonarqube:9000` |
 | `ollama` | `ollama/ollama` (profile `embedded-ollama`) | http://localhost:11435 | `ollama:11434` |
-| `ollama-gateway` | `alpine/socat` | host `11436` → local Ollama `11434` | `host.docker.internal:11436` |
+| `ollama-gateway` | `alpine/socat` | Docker bridge `172.17.0.1:11436` → local Ollama `11434` | `host.docker.internal:11436` |
 | `agent` | `apps/agent/Dockerfile` | http://localhost:8088 | `agent:8088` |
 
 Host ports bind to `127.0.0.1` so admin interfaces are not published on your LAN.

@@ -40,9 +40,9 @@ type Deps struct {
 func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps Deps) *http.Server {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(requestLogger(logger))
 	r.Use(middleware.Recoverer)
+	r.Use(httputil.SecurityHeaders)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:3000", "http://127.0.0.1:3000"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
@@ -66,11 +66,12 @@ func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps D
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/register", deps.Auth.Register)
 		r.Post("/auth/login", deps.Auth.Login)
-		r.Get("/scans/{scanID}/ws", deps.Scans.Stream)
-		r.Get("/agent/jobs/{jobID}/ws", deps.Agent.Stream(deps.AgentHub, deps.Auth))
+		r.With(httputil.RequireValidIDs).Get("/scans/{scanID}/ws", deps.Scans.Stream)
+		r.With(httputil.RequireValidIDs).Get("/agent/jobs/{jobID}/ws", deps.Agent.Stream(deps.AgentHub, deps.Auth))
 
 		r.Group(func(r chi.Router) {
 			r.Use(deps.Auth.Middleware)
+			r.Use(httputil.RequireValidIDs)
 			r.Get("/auth/me", deps.Auth.Me)
 			r.Patch("/auth/me", deps.Auth.UpdateMe)
 			r.Get("/settings", deps.Settings.Get)
@@ -120,6 +121,8 @@ func New(cfg config.Config, logger *slog.Logger, checker *health.Checker, deps D
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute,
 		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 }
 

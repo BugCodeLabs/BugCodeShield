@@ -1,5 +1,10 @@
 export type AgentConfig = {
+  host: string;
   port: number;
+  token: string;
+  workspaceRoot: string;
+  hostWorkspaceRoot: string;
+  scannerNetwork: string;
   redisUrl: string;
   redisHost: string;
   redisPort: number;
@@ -27,7 +32,12 @@ function getenvInt(key: string, fallback: number): number {
 
 export function loadConfig(): AgentConfig {
   return {
+    host: getenv("AGENT_HOST", "127.0.0.1"),
     port: getenvInt("AGENT_PORT", 8088),
+    token: getenv("AGENT_TOKEN"),
+    workspaceRoot: getenv("AGENT_WORKSPACE"),
+    hostWorkspaceRoot: getenv("AGENT_HOST_WORKSPACE"),
+    scannerNetwork: getenv("SCANNER_NETWORK", "none"),
     redisUrl: getenv("REDIS_URL"),
     redisHost: getenv("REDIS_HOST", "127.0.0.1"),
     redisPort: getenvInt("REDIS_PORT", 6379),

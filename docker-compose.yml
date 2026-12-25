@@ -129,6 +129,7 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       AGENT_URL: http://agent:8088
+      AGENT_TOKEN: ${AGENT_TOKEN:?missing in .env, run ./scripts/setup.sh to generate it}
       AGENT_WORKSPACE: /var/lib/bugcodeshield/agent
       AGENT_HOST_WORKSPACE: ${PWD}/data/agent
       OLLAMA_BASE_URL: ${AGENT_OLLAMA_URL:-http://host.docker.internal:11436}
@@ -141,6 +142,8 @@ services:
       SCAN_HOST_SOURCES: ${PWD}/data/sources
       SCAN_WORKSPACE: /var/lib/bugcodeshield/scans
     user: "0:0"
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ${HOME}:/host-home:ro
       - ./data/sources:/var/lib/bugcodeshield/sources
@@ -172,6 +175,10 @@ services:
       context: ./apps/web
       dockerfile: Dockerfile
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       NODE_ENV: production
       API_INTERNAL_URL: http://api:3000
@@ -314,7 +321,9 @@ services:
     image: alpine/socat:1.8.0.1
     restart: unless-stopped
     network_mode: host
-    command: TCP-LISTEN:11436,fork,reuseaddr TCP:127.0.0.1:11434
+    # Bind to the Docker bridge only. Without bind= this would offer the host's
+    # Ollama to the whole LAN. start.sh sets the address if docker0 differs.
+    command: TCP-LISTEN:11436,bind=${DOCKER_BRIDGE_IP:-172.17.0.1},fork,reuseaddr TCP:127.0.0.1:11434
 
   agent:
     build:
@@ -324,7 +333,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      AGENT_HOST: 0.0.0.0
       AGENT_PORT: "8088"
+      AGENT_TOKEN: ${AGENT_TOKEN:?missing in .env, run ./scripts/setup.sh to generate it}
+      AGENT_WORKSPACE: /var/lib/bugcodeshield/agent
+      AGENT_HOST_WORKSPACE: ${PWD}/data/agent
+      SCANNER_NETWORK: bugcode-shield_scanners
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -352,9 +366,9 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+    # Not on `scanners`: containers that read untrusted code must not reach it.
     networks:
       - backend
-      - scanners
 
   sonarqube:
     image: sonarqube:26.11.0.134175-community

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -48,15 +47,8 @@ func (s *Service) materialize(ctx context.Context, scanID, jobID string) (materi
 	switch {
 	case localPath != nil && strings.TrimSpace(*localPath) != "":
 		out.OriginPath = *localPath
-		out.Revision = SourceRevision(*localPath)
-		view := *localPath
-		if s.paths.HostHome != "" && s.paths.ContainerHome != "" && strings.HasPrefix(*localPath, s.paths.HostHome) {
-			rel, _ := filepath.Rel(s.paths.HostHome, *localPath)
-			candidate := filepath.Join(s.paths.ContainerHome, rel)
-			if _, err := os.Stat(candidate); err == nil {
-				view = candidate
-			}
-		}
+		view := s.paths.ToView(*localPath)
+		out.Revision = SourceRevision(view)
 		if err := copyTree(view, dst); err != nil {
 			return materialized{}, err
 		}
@@ -86,22 +78,15 @@ func (s *Service) materialize(ctx context.Context, scanID, jobID string) (materi
 			ref = *githubRef
 		}
 		repo := source.NormalizeGitHubRepo(*githubRepo)
-		url := "https://github.com/" + repo + ".git"
-		if len(token) > 0 {
-			plain, decErr := crypto.Decrypt(s.encKey, token)
-			if decErr != nil {
-				return materialized{}, fmt.Errorf("github token decrypt failed")
-			}
-			url = "https://x-access-token:" + string(plain) + "@github.com/" + repo + ".git"
+		plain, err := crypto.Decrypt(s.encKey, token)
+		if err != nil {
+			return materialized{}, fmt.Errorf("github token decrypt failed")
 		}
-		cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "--branch", ref, url, dst)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-		if outb, err := cmd.CombinedOutput(); err != nil {
-			_ = outb
-			return materialized{}, fmt.Errorf("github clone failed")
+		sha, err := source.CloneGitHub(ctx, repo, ref, string(plain), dst)
+		if err != nil {
+			return materialized{}, err
 		}
-		sha, _ := exec.CommandContext(ctx, "git", "-C", dst, "rev-parse", "HEAD").Output()
-		out.Revision = "git:" + strings.TrimSpace(string(sha))
+		out.Revision = "git:" + sha
 		out.OriginPath = "github.com/" + repo
 	default:
 		return materialized{}, fmt.Errorf("unknown source kind")
@@ -172,9 +157,10 @@ func chmodTree(root string) error {
 		if err != nil {
 			return nil
 		}
+		// os.Chmod follows symlinks, so only touch real files and folders.
 		if info.IsDir() {
 			_ = os.Chmod(path, 0o777)
-		} else {
+		} else if info.Mode().IsRegular() {
 			_ = os.Chmod(path, 0o666)
 		}
 		return nil

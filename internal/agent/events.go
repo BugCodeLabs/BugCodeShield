@@ -49,7 +49,8 @@ func (h *Hub) Watch(jobID string) (<-chan Event, func()) {
 			delete(h.subs, jobID)
 		}
 		h.mu.Unlock()
-		close(ch)
+		// ch is not closed: dispatch may still hold it, and sending on a closed
+		// channel would crash the API.
 	}
 }
 

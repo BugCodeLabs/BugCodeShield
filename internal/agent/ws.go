@@ -59,20 +59,30 @@ func (s *Service) Stream(hub *Hub, parser interface{ ParseToken(string) (string,
 		}
 		watch, cancel := hub.Watch(job.ID)
 		defer cancel()
+		// Reading is what notices a closed browser tab and answers pings.
+		conn.SetReadLimit(512)
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			for {
+				if _, _, err := conn.ReadMessage(); err != nil {
+					return
+				}
+			}
+		}()
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-r.Context().Done():
 				return
+			case <-closed:
+				return
 			case <-ticker.C:
 				if err := conn.WriteControl(websocket.PingMessage, []byte("ping"), time.Now().Add(5*time.Second)); err != nil {
 					return
 				}
-			case ev, ok := <-watch:
-				if !ok {
-					return
-				}
+			case ev := <-watch:
 				if err := conn.WriteJSON(ev); err != nil {
 					return
 				}

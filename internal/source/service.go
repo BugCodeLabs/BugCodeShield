@@ -141,6 +141,7 @@ func (s *Service) UploadZip(w http.ResponseWriter, r *http.Request) {
 	hostSrc := filepath.Join(s.paths.HostSources, id, "src")
 	src, err := s.insert(r.Context(), projectID, userID, "zip", header.Filename, nil, nil, nil, nil, &hostSrc, count, size, nil)
 	if err != nil {
+		_ = os.RemoveAll(storeDir)
 		httputil.Error(w, http.StatusInternalServerError, "internal", "Internal server error")
 		return
 	}
@@ -156,6 +157,7 @@ func (s *Service) UploadFiles(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteAppError(w, err)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxArchiveBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		httputil.Error(w, http.StatusBadRequest, "validation", "Folder upload is too large. Paste the folder path instead so BugCode Shield can scan it in place.")
 		return
@@ -272,6 +274,10 @@ func (s *Service) ConnectGitHub(w http.ResponseWriter, r *http.Request) {
 	ref := strings.TrimSpace(req.Ref)
 	if ref == "" {
 		ref = "main"
+	}
+	if !validGitRef(ref) {
+		httputil.Error(w, http.StatusBadRequest, "validation", "Branch or tag name is not valid")
+		return
 	}
 	plainToken := strings.TrimSpace(req.Token)
 	if plainToken == "" && s.settings != nil {
@@ -469,23 +475,13 @@ func formatBytes(n int64) string {
 }
 
 func validGitHubRepo(repo string) bool {
-	repo = strings.TrimPrefix(repo, "https://github.com/")
-	repo = strings.TrimPrefix(repo, "http://github.com/")
-	repo = strings.TrimPrefix(repo, "git@github.com:")
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 {
-		return false
-	}
-	for _, p := range parts {
-		if p == "" || strings.ContainsAny(p, " \t") {
-			return false
-		}
-	}
-	return true
+	repo = NormalizeGitHubRepo(repo)
+	_, name, _ := strings.Cut(repo, "/")
+	return len(repo) <= 200 && repoPattern.MatchString(repo) && name != "." && name != ".."
 }
 
 func NormalizeGitHubRepo(repo string) string {
-	repo = strings.TrimSpace(repo)
+	repo = strings.TrimSuffix(strings.TrimSpace(repo), "/")
 	repo = strings.TrimSuffix(repo, ".git")
 	repo = strings.TrimPrefix(repo, "https://github.com/")
 	repo = strings.TrimPrefix(repo, "http://github.com/")

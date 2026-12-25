@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL ?? "http://localhost:3001";
 
 async function proxy(request: NextRequest, path: string[]) {
-  const url = `${API_INTERNAL_URL}/${path.join("/")}${request.nextUrl.search}`;
+  const url = `${API_INTERNAL_URL}/${path.map(encodeURIComponent).join("/")}${request.nextUrl.search}`;
   const headers = new Headers();
   const auth = request.headers.get("authorization");
   if (auth) headers.set("authorization", auth);
@@ -25,10 +25,19 @@ async function proxy(request: NextRequest, path: string[]) {
     Object.assign(init, { duplex: "half" });
   }
 
-  const upstream = await fetch(url, init);
+  let upstream: Response;
+  try {
+    upstream = await fetch(url, init);
+  } catch {
+    return Response.json({ error: "The API is not reachable. Check that it is running.", code: "bad_gateway" }, { status: 502 });
+  }
   const out = new Headers();
   const ct = upstream.headers.get("content-type");
   if (ct) out.set("content-type", ct);
+  const disposition = upstream.headers.get("content-disposition");
+  if (disposition) out.set("content-disposition", disposition);
+  const retryAfter = upstream.headers.get("retry-after");
+  if (retryAfter) out.set("retry-after", retryAfter);
   out.set("cache-control", "no-store");
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }

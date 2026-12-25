@@ -15,6 +15,12 @@ source .env
 set +a
 export OLLAMA_MODEL="${OLLAMA_MODEL:-mistral:latest}"
 
+# host.docker.internal resolves to this address inside containers.
+if [[ -z "${DOCKER_BRIDGE_IP:-}" ]]; then
+  DOCKER_BRIDGE_IP="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+fi
+export DOCKER_BRIDGE_IP="${DOCKER_BRIDGE_IP:-172.17.0.1}"
+
 set +e
 ./scripts/ensure-ollama-model.sh
 ollama_status=$?

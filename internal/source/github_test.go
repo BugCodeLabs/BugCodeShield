@@ -50,3 +50,18 @@ func TestVerifyGitHubRepoMissing(t *testing.T) {
 		t.Fatal("expected missing repo to fail")
 	}
 }
+
+func TestVerifyGitHubRepoRateLimited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	orig := githubAPIBase
+	githubAPIBase = srv.URL
+	t.Cleanup(func() { githubAPIBase = orig })
+
+	if _, err := verifyGitHubRepo(context.Background(), "octocat/hello-world", "main", ""); err != errGitHubRateLimit {
+		t.Fatalf("got %v", err)
+	}
+}
